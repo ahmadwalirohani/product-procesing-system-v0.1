@@ -1,0 +1,35 @@
+@font-face{
+	font-family: "bahij-nazanin-Regular";
+	src: url("Bahij Nazanin-Regular.ttf");
+}
+@font-face{
+	font-family: "bahij-nazanin-Bold";
+	src: url("Bahij Nazanin-Bold.ttf");
+}
+@font-face{
+	font-family: "bahij-nazanin-Titr";
+	src: url("bahij-titr.ttf");
+}
+@font-face {
+	font-family: "Bahij Yakout-Regular";
+	src : url("Bahij Yakout-Bold.ttf");
+}
+@font-face {
+	font-family: "sans";
+	src : url("Bahij TheSansArabic-Bold.ttf");
+}
+.nazanin-regular{
+	font-family: "bahij-nazanin-Regular" !important;
+}
+.nazanin-bold{
+	font-family: "bahij-nazanin-Bold" !important;
+}
+.bahij-yakout {
+	font-family: "Bahij Yakout-Regular";
+}
+.nazanin-titr{
+	font-family: "bahij-nazanin-Titr" !important;
+}
+.nazanin-sans{
+	font-family:  "sans" !important;
+}
