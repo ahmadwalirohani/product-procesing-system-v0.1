@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\SystemInfo;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -27,6 +28,12 @@ Route::get('/print/purchase_bill_format/{bill}', function ($bill) {
     ]);
 });
 
+Route::get('/print/report_printout', function () {
+    return view('report_printout', [
+        'system_info' => SystemInfo::find(1),
+    ]);
+});
+
 Route::get('/print/ledger_printout', function () {
     return view('ledger_printout', [
         'system_info' => SystemInfo::find(1),
@@ -45,6 +52,12 @@ Route::get('/print/gate_pass_printout', function () {
     ]);
 });
 
+Route::get('/print/general_printout', function () {
+    return view('general_printout', [
+        'system_info' => SystemInfo::find(1),
+    ]);
+});
+
 Route::get('/print/invoice_printout', function () {
     return view('invoice_printout', [
         'system_info' => SystemInfo::find(1)
@@ -55,4 +68,9 @@ Route::fallback(function () {
     return view('application', [
         'system_info' => SystemInfo::find(1)
     ]);
+});
+
+
+Route::get('/command', function () {
+    return Artisan::call('optimize');
 });

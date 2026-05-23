@@ -15,8 +15,9 @@ return new class extends Migration {
             $table->foreignId('stock_id')->constrained('stocks')->cascadeOnDelete();
             $table->foreignId('item_id')->constrained('items')->cascadeOnDelete();
             $table->decimal('quantity')->default(0);
+            $table->decimal('pending_quantity')->default(0);
             $table->decimal('per_quantity')->default(0);
-            $table->string('code')->unique()->nullable();
+            $table->string('batch_no')->unique()->nullable();
             $table->double('price')->default(0);
             $table->double('final_price')->default(0);
             $table->double('total_amount')->default(0);

@@ -218,7 +218,6 @@
 <script setup>
 import { requiredValidator } from '@/@core/utils/validators'
 import axiosIns from '@/plugins/axios'
-import { onBeforeMount, reactive, ref } from 'vue'
 import { VDataTable } from 'vuetify/labs/VDataTable'
 
 const isDialogVisible = ref(false)

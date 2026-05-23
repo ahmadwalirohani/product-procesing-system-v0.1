@@ -355,11 +355,11 @@ onBeforeMount(async() => {
 const SearchAccountFn = () => {
   ReportModels.StoreLoading = true
   axiosIns.get(`/general/resources/${
-    btoa(JSON.stringify({
+    btoa(encodeURIComponent(JSON.stringify({
       _class: 'AccountsReports',
       _method_name: 'search_hr_account',
       filter: ReportModels.query,
-    }))
+    })))
   }`)
     .then(res=>{
       Accounts.value = res.data.data

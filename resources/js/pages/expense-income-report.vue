@@ -92,6 +92,16 @@
             </template>
           </tbody>
         </VTable>
+        <div>
+          <span>جمله مبلغ :-</span>
+          <code>
+            {{
+              Number(
+                ReportData?.reduce((p, c) => p + Number(c.credit || c.debit ), 0)
+              ).toFixed(2)
+            }}</code>
+          <br>
+        </div>
       </VCardText>
     </VCard>
   </div>
@@ -179,6 +189,9 @@ function LoadData()
 const PrintOutFn = () => {
   print('/print/ledger_printout', {
     name: `کود : ${ ReportModels.code?.name }`,
+    totals: new Intl.NumberFormat('en').format(Number(
+      ReportData.value?.reduce((p, c) => p + Number(c.credit || c.debit ), 0),
+    ).toFixed(2)) + ' '+ ReportModels.currency?.name,
     header: function(){
       return `<tr>
                 <th class="nazanin-bold">#</th>

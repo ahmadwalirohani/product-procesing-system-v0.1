@@ -4,11 +4,27 @@
       <VCardText>
         <VRow>
           <VCol cols="3">
+            <VAutocomplete
+              v-model="ReportModels.items"
+              multiple
+              :items="Items"
+              item-value="id"
+              item-title="name"
+              label="جنس انتخاب"
+            />
+          </VCol>
+          <VCol cols="3">
             <VTextField
-              v-model="ReportModels.filter"
-              variant="filled"
-              label=" پلټنه کول"
-              clearable=""
+              v-model="ReportModels.start_date"
+              type="date"
+              label="شروع تاریخ"
+            />
+          </VCol>
+          <VCol cols="3">
+            <VTextField
+              v-model="ReportModels.end_date"
+              type="date"
+              label="ختم تاریخ"
             />
           </VCol>
           <VCol>
@@ -19,16 +35,15 @@
               <VIcon icon="tabler-search" />
             </VBtn>
           </VCol>
-          <!--
-            <VCol>
+          
+          <VCol>
             <VBtn
-            :loading="ReportModels.Loading"
-            color="secondary"
+              color="secondary"
+              @click="PrintReportFn"
             >
-            <VIcon icon="tabler-printer" />
+              <VIcon icon="tabler-printer" />
             </VBtn>
-            </VCol> 
-          -->
+          </VCol>
         </VRow>
       </VCardText>
       <VDivider />
@@ -44,6 +59,7 @@
               <th>تولید جنس</th>
               <th> تولید مقدار</th>
               <th>تمام شد</th>
+              <th>Batch No</th>
               <th>ګټه</th>
               <th>جمله مصارف</th>
               <th>جمله ترکیبي مصارف</th>
@@ -57,27 +73,26 @@
             >
               <tr>
                 <td>
-                  <VBtnGroup color="primary">
-                    <VBtn
+                  <IconBtn
                     
-                      rounded
-                      @click="data.is_ingredient_expand = !data.is_ingredient_expand"
-                    >
-                      <VIcon :icon="data.is_ingredient_expand ? 'tabler-circle-minus' : 'tabler-circle-plus'" />
-                    </VBtn>
-                    <VBtn
-                      color="secondary"
-                      rounded
-                      @click="data.is_expense_expand = !data.is_expense_expand"
-                    >
-                      <VIcon :icon="data.is_expense_expand ? 'tabler-circle-minus' : 'tabler-circle-plus'" />
-                    </VBtn>
-                  </VBtnGroup>
+                    rounded
+                    @click="data.is_ingredient_expand = !data.is_ingredient_expand"
+                  >
+                    <VIcon :icon="data.is_ingredient_expand ? 'tabler-circle-minus' : 'tabler-circle-plus'" />
+                  </IconBtn>
+                  <IconBtn
+                    color="secondary"
+                    rounded
+                    @click="data.is_expense_expand = !data.is_expense_expand"
+                  >
+                    <VIcon :icon="data.is_expense_expand ? 'tabler-circle-minus' : 'tabler-circle-plus'" />
+                  </IconBtn>
                 </td>
                 <td>{{ index+1 }}</td>
                 <td>{{ data.product.name }} {{ data.product.code }}</td>
                 <td><VChip>{{ data.product_quantity }} {{ data.product.unit.name }}</VChip></td>
                 <td><code>{{ data.pe_price }} {{ data.currency.symbol }}</code></td>
+                <td><code>{{ data.batch_no }}-#</code></td>
                 <td><code>{{ data.profit }} %</code></td>
                 <td><code>{{ data.total_expense }} {{ data.currency.symbol }}</code></td>
                 <td><code>{{ data.total_package_cost }} {{ data.currency.symbol }}</code></td>
@@ -132,6 +147,35 @@
             </template>
           </tbody>
         </VTable>
+        <div>
+          <span>جمله تولید :-</span>
+          <code>
+            {{
+              Number(
+                ReportsData?.reduce((p, c) => p + Number(c.product_quantity), 0)
+              ).toFixed(2)
+            }}</code>
+          <br>
+          <span>جمله تولید مصرف :-</span>
+          <code>
+            {{
+              Number(
+                ReportsData?.reduce((p, c) => p + c.total_expense, 0)
+              ).toFixed(2)
+            }}</code>
+          <br>
+          <span>جمله تولید ترکیبات :-</span>
+          <code>
+            {{
+              Number(
+                ReportsData?.reduce(
+                  (p, c) => p + c.total_package_cost,
+                  0
+                )
+              ).toFixed(2)
+            }}</code>
+          <br>
+        </div>
       </VCardText>
     </VCard>
   </div>
@@ -139,19 +183,20 @@
 
 <script setup>
 import axiosIns from '@/plugins/axios'
-import { onBeforeMount, reactive, ref } from 'vue'
+import print from '@/plugins/print'
 
 const ReportModels = reactive({
   customer: null,
   start_date: new Date().toISOString().split('T')[0],
   end_date: new Date().toISOString().split('T')[0],
   filter: null,
-  item: null,
+  items: [],
   currency: null,
   is_filter: false,
   Loading: false,
 })
 
+const Items = ref([])
 const ReportsData = ref(undefined)
 
 
@@ -161,8 +206,20 @@ onBeforeMount(async() => {
   {
     LoadData()
   }
-
+  if(!Items.value.length)
+  {
+    axiosIns.get(`/general/resources/${
+      btoa(encodeURIComponent(JSON.stringify({
+        _class: 'StockReports',
+        _method_name: 'get_items_as_items',
+      })))
+    }`)
+      .then(Response=>{
+        Items.value = Response.data.data.filter(i => i.is_product == 1)
+      })
+  }
 })
+
 function LoadData()
 {
   ReportModels.Loading = true
@@ -180,6 +237,63 @@ function LoadData()
     .catch(Error=>{
       ReportModels.Loading = false
     })
+}
+
+const PrintReportFn = () => {
+
+  let total_quantity = 0,
+    total_expense = 0,
+    total_ingredients = 0
+
+  print('/print/report_printout', {
+    title: 'اجناسو تولید راپور',
+    header: function(){
+      return `
+      <tr> 
+        <th>#</th>
+              <th>تولید جنس</th>
+              <th> تولید مقدار</th>
+              <th>تمام شد</th>
+              <th>Batch No</th>
+              <th>ګټه</th>
+              <th>جمله مصارف</th>
+              <th>جمله ترکیبي مصارف</th>
+              <th>تاریخ</th>
+        </tr>
+      `
+    },
+    data: function (){
+      let Rows = ''
+
+      ReportsData.value.forEach((data, index)=>{
+        Rows += '<tr>'
+        Rows += `<td>${ index+1 }</td>`
+        Rows += `<td>${ data.product.name } ${ data.product.code }</td>`
+        Rows += `<td>${ data.product_quantity } ${ data.product.unit.name }</td>`
+        Rows += `<td>${ data.pe_price } ${ data.currency.symbol }</td>`
+        Rows += `<td>${ data.batch_no || ''}-#</td>`
+        Rows += `<td>${ data.profit } %</td>`
+        Rows += `<td>${ data.total_expense } ${ data.currency.symbol }</td>`
+        Rows += `<td>${ data.total_package_cost } ${ data.currency.symbol }</td>`
+        Rows += `<td>${ new Date(data.created_at).toDateString() }</td>`
+        Rows += '</tr>'
+
+        total_expense += Number(data.total_expense)
+        total_quantity += Number(data.product_quantity)
+        total_ingredients += Number(data.total_package_cost)
+      })
+
+      return Rows
+    },
+    info: function(){
+      let RawHtml = ''
+      RawHtml += `<div><li><span class="i-title">تاریخ</span> :-<span class="i-value" > ${ new Date().toLocaleString() } </span></li></div>`
+      RawHtml += `<div><li><span class="i-title">جمله تولید</span> :-<span class="i-value" > ${ total_quantity }</span></li><li><span class="i-title">جمله تولید مصرف</span> :-<span class="i-value" > ${ total_expense } </span></li></div>`
+      RawHtml += `<div><li><span class="i-title">جمله تولید ترکیبات</span> :-<span class="i-value" > ${ total_ingredients } </span></li></div>`
+
+      return RawHtml
+    },
+  })
 }
 </script>
 

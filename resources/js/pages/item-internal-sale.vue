@@ -278,9 +278,45 @@
                       item-title="name"
                       item-value="id"
                       return-object=""
-                      :readonly="SaleModel.is_export"
-                      @update:model-value="item.stock = Stocks.filter(s => ($event.is_raw?s.is_default == 1 && s.type == 'raw-item':s.is_default == 1 && s.type == 'processed-item'))[0] , item.unit = $event.unit,GetPriceOfItemFn($event,item.stock,item.unit,item)"
-                    />
+                      :readonly="SaleModel.is_export || item.is_update"
+                      @update:model-value="item.stock = Stocks.filter(s => (s.is_default == 1 && injectStockType($event)))[0] , item.unit = $event.unit,GetPriceOfItemFn($event,item.stock,item.unit,item)"
+                    >
+                      <template #details>
+                        <VMenu
+                          v-model="item.BatchMenu"
+                          :close-on-content-click="false"
+                          location="middle"
+                        >
+                          <template #activator="{ props }">
+                            <VBtn
+                              v-show="item.stock && item.item && item.item.is_on_batch_no"
+                              color="dark"
+                              class="mr-10 secondary"
+                              height="20px"
+                              style="font-size: 12px;"
+                              v-bind="props"
+                            >
+                              فرعي اجناس
+                            </VBtn>
+                          </template>
+
+                          <VCard min-width="300">
+                            <VCardText class="pa-md">
+                              <VSelect 
+                                v-model="item.batch_item"
+                                :readonly="item.is_update"
+                                label="Batch No اجناس"
+                                :items="item.stock?.inventory.filter(i => i.item_id == item.item?.id)"
+                                item-value="id"
+                                return-object
+                                item-title="batch_no"
+                                @update:model-value="GetPriceOfItemFn(item.item,item.stock,item.unit,item,$event)"
+                              />
+                            </VCardText>
+                          </VCard>
+                        </VMenu>
+                      </template>
+                    </VAutocomplete>
                   </VCol>
 
                   <VCol
@@ -291,12 +327,12 @@
                     <VSelect
                       v-model="item.stock"
                       type="number"
-                      :items="Stocks?.filter(s => (item.item?.is_raw?s.is_default == 1 && s.type == 'raw-item':s.is_default == 1 && s.type == 'processed-item'))"
+                      :items="Stocks"
                       item-title="name"
                       item-value="id"
                       return-object=""
                       label="ګدام انتخاب"
-                      :readonly="SaleModel.is_export"
+                      :readonly="SaleModel.is_export || item.is_update"
                       @update:model-value="GetPriceOfItemFn(item.item,$event,item.unit,item)"
                     />
                   </VCol>
@@ -328,7 +364,7 @@
 
                               v-bind="props"
                             >
-                              {{ item.item?.unit?.name }}
+                              {{ item?.unit?.name }}
                             </VBtn>
                           </template>
 
@@ -363,7 +399,7 @@
                       <template #details>
                         <div style="direction: rtl !important;">
                           <div>نرخ: <code class="text-md">{{ ((item.final_price)||0) +' '+ (Currencies?.filter(c => c.currency_id == SaleModel.currency)[0]?.symbol || '') }}</code> </div>
-                          <div>ګټه: <code class="text-md">{{ ((item.price - item.final_price)||0) -(+Number(SaleModel.total_expense / SaleModel.Items.reduce((p,c) => p + (+c.quantity),0)).toFixed(2)) +' '+ (Currencies?.filter(c => c.currency_id == SaleModel.currency)[0]?.symbol || '') }}</code> </div>
+                          <div>ګټه: <code class="text-md">{{ Number(((item.price - item.final_price)||0) -(+Number(SaleModel.total_expense / SaleModel.Items.reduce((p,c) => p + (+c.quantity),0)).toFixed(2))).toFixed(2) +' '+ (Currencies?.filter(c => c.currency_id == SaleModel.currency)[0]?.symbol || '') }}</code> </div>
                           <div v-if="SaleModel.is_export">
                             مصرف: <code class="text-md"> {{ Number(SaleModel.total_expense / SaleModel.Items.reduce((p,c) => p + (+c.quantity),0)).toFixed(2) }} {{ '' || '' }}</code>
                           </div>
@@ -384,7 +420,7 @@
                         <div style="direction: rtl !important;">
                           <div>
                             ګټه: <code class="text-md">
-                              {{ item.profit = ((item.price - item.final_price)||0) * item.quantity -(+Number(SaleModel.total_expense / SaleModel.Items.reduce((p,c) => p + (+c.quantity),0) * item.quantity).toFixed(2)) }} 
+                              {{ item.profit = +Number((item.price - item.final_price)||0) * item.quantity -(+Number(SaleModel.total_expense / SaleModel.Items.reduce((p,c) => p + (+c.quantity),0) * item.quantity).toFixed(2)).toFixed(2) }} 
                               {{ (Currencies?.filter(c => c.currency_id == SaleModel.currency)[0]?.symbol || '') }}
                             </code>
                           </div>
@@ -400,14 +436,54 @@
 
               <!-- 👉 Item Actions -->
               <div class="d-flex flex-column justify-space-between border-s pa-1">
-                <IconBtn>
+                <IconBtn :disabled="SaleModel.Items.length == 1 || SaleModel.is_export == true|| item.is_update == true">
                   <VIcon
                     size="20"
                     icon="tabler-x"
-                    :disabled="SaleModel.Items.length == 0 || SaleModel.is_export"
+                    
                     @click="SaleModel.Items.splice(index,1)"
                   />
                 </IconBtn>
+                <VMenu
+                  v-model="item.s_menu"
+                  :close-on-content-click="false"
+                  location="middle"
+                >
+                  <template #activator="{ props }">
+                    <IconBtn v-bind="props">
+                      <VIcon
+                        size="20"
+                        icon="tabler-settings"
+                      />
+                    </IconBtn>
+                  </template>
+
+                  <VCard min-width="300">
+                    <VCardTitle>
+                      جزیأت
+                    </VCardTitle>
+                    <VCardText class="mt-5">
+                      <VTextField
+                        v-model="item.discount"
+                        label="تخفیف مبلغ"
+                        class="mt-5"
+                        step="0.01"
+                        type="number"
+                        @update:model-value="SaleModel.discount_amount =Number( SaleModel.Items.reduce((p,c,i) => p + (i == index ? 0: Number(c.discount)),0)) + +$event"
+                      />
+                      <VTextField
+                        v-model="item.remarks"
+                        label="تفصیل"
+                        class="mt-5"
+                      />
+                      <VCheckbox
+                        v-model="item.is_print_remarks"
+                        label="فرینټ"
+                        class="mt-5"
+                      />
+                    </VCardText>
+                  </VCard>
+                </VMenu>
               </div>
             </VCard>
           </div>
@@ -527,6 +603,17 @@
             ثبت
           </VBtn>
 
+          <VBtn
+            class="mb-2"
+            block
+            prepend-icon="tabler-printer"
+            color="default"
+            @click="PrintGatepassFn"
+          >
+            ګیټ پاس چاپ
+            <VIcon icon="printer" />
+          </VBtn>
+
           <!-- 👉 Preview -->
           <VBtn
             block
@@ -540,12 +627,103 @@
         </VCardText>
       </VCard>
     </VCol>
+
+    <VDialog
+      v-model="isDialogVisible"
+      max-width="400"
+      max-height="600"
+      height="600"
+      persistent=""
+    >
+      <!-- Dialog Activator -->
+      <!--
+        <template #activator="{ props }">
+        <VBtn v-bind="props">
+        نوی جنس
+        <VIcon icon="tabler-circle-plus" />
+        </VBtn>
+        </template> 
+      -->
+
+      <!--
+        Dialog close btn 
+        <DialogCloseBtn @click="(isDialogVisible = !isDialogVisible) , ( SaleModel.ClearForm() )" />
+      -->
+      <!-- Dialog Content -->
+      <VCard
+        title="فروش اضافه اجراأت"
+        height="100%"
+      >
+        <VCardText>
+          <VRow>
+            <VCol cols="12">
+              <VForm @submit.prevent="OnDirectPaymentFn">
+                <h3>    نقد رسید </h3>
+
+                <VSelect
+                  v-model="DirectPaymentModel.till"
+                  :error="DirectPaymentModel.Validation.till"
+                  class="mt-4"
+                  label="دخل انتخاب"
+                  :items="Tills"
+                  item-value="id"
+                  item-title="name"
+                  return-object
+                />
+                <VTextField
+                  v-model="DirectPaymentModel.amount"
+                  :error="DirectPaymentModel.Validation.amount"
+                  label="رسید مبلغ"
+                  class="mt-4"
+                  type="number"
+                  step
+                />
+                <VTextField
+                  v-model="DirectPaymentModel.total_amount"
+                  :error="DirectPaymentModel.Validation.total_amount"
+                  label="جمله مبلغ"
+                  class="mt-4"
+                  readonly
+                />
+                <VTextField
+                  label="باقي مبلغ"
+                  class="mt-4"
+                  readonly
+                  :model-value="DirectPaymentModel.total_amount - DirectPaymentModel.amount"
+                />
+                <VTextarea
+                  v-model="DirectPaymentModel.remarks"
+                  label="تفصیل"
+                  class="mt-4"
+                />
+                <VBtn
+                  class="mt-6"
+                  type="submit"
+                  :loading="DirectPaymentModel.loading"
+                >
+                  ثبت
+                </VBtn>
+                <VBtn
+                  class="mt-6 mr-10"
+                  color="secondary"
+                  @click="onDialogCloseFn"
+                >
+                  بندول
+                </VBtn>
+              </VForm>
+            </VCol>
+          </VRow>
+        </VCardText>
+      </VCard>
+    </VDialog>
   </VRow>
 </template>
 
 <script setup>
 import axiosIns from '@/plugins/axios'
 import print from '@/plugins/print'
+
+//moment(new Date().toLocaleDateString('en-ZA').replaceAll('/', '-'), 'YYYY-M-D').locale('fa').format('jYYYY/jMM/jDD')
 
 const Customers = ref(undefined)
 const Currencies = ref(undefined)
@@ -556,6 +734,8 @@ const Sales = ref([])
 const Exports = ref([])
 const Visitors = ref([])
 const VisitorMenu = ref(false)
+const isDialogVisible = ref(false)
+const Tills = ref([])
 let ExportExpenses = []
 
 const ReportModels = reactive({
@@ -570,6 +750,20 @@ const ReportModels = reactive({
   export_no: null,
 })
 
+const DirectPaymentModel = reactive({
+  till: null,
+  amount: null,
+  total_amount: null,
+  sale_id: null,
+  loading: false,
+  Validation: {
+    till: false,
+    sale_id: false,
+    amount: false,
+    total_amount: false,
+  },
+})
+
 const SaleModel = reactive({
   customer: null,
   bill_no: null,
@@ -578,6 +772,7 @@ const SaleModel = reactive({
   currency: null,
   is_update: false,
   discount_amount: 0,
+  profit_amount: 0,
   sale_id: null,
   is_export: false,
   export_id: null,
@@ -586,7 +781,10 @@ const SaleModel = reactive({
       item: null,
       stock: null,
       price: null,
+      batch_item: null,
       quantity: null,
+      discount: null,
+      remarks: null,
     },
   ],
   StoreLoading: false,
@@ -605,13 +803,17 @@ const SaleModel = reactive({
     this.is_export = false
     this.export_id = null
     this.total_expense = 0
+    this.profit_amount = 0
     this.sale_id = null
     this.Items = [
       {
         item: null,
         stock: null,
         price: null,
+        batch_item: null,
         quantity: null,
+        discount: null,
+        remarks: null,
       },
     ],
     this.StoreLoading = false
@@ -640,48 +842,25 @@ const onSubmit = () => {
 
   if(isValid&&!SaleModel.Validation.date&&!SaleModel.Validation.customer&&!SaleModel.Validation.bill_no&&!SaleModel.Validation.currency)
   {
-    SaleModel.StoreLoading=  true
+    SaleModel.StoreLoading =  true
     SaleModel.total_amount = SaleModel.Items.reduce( (p, c) => p + (c.price * c.quantity ), 0)
+    SaleModel.profit_amount = SaleModel.Items.reduce( (p, c) => p + (+c.profit), 0)
+    
+
     axiosIns.post('/general/actions', Object.assign({}, SaleModel, {
       _class: 'StockActions',
       _method_name: `${ SaleModel.is_update? 'update': SaleModel.is_export ? 'store_from_export' : 'store_new' }_internal_sale`,
     }))
       .then(res=>{
-        const details = SaleModel.Items
-        const symbol = Currencies.value.filter(c => c.currency_id == SaleModel.currency)[0].symbol
-        const customer = SaleModel.customer
-        const date = new Date(SaleModel.date).toLocaleDateString()
-        const discount_amount = SaleModel.discount_amount
+        
 
+        isDialogVisible.value = true
+        DirectPaymentModel.amount = 0
+        DirectPaymentModel.total_amount = (SaleModel.total_amount + Number(SaleModel.balance)) - SaleModel.discount_amount
         ReportModels.ShowSuccessMsg = true
-        localStorage.setItem('_SYSTEM_INFOS', JSON.stringify(res.data))
-        print('/print/invoice_printout', {
-          name: customer.sname,
-          phone: customer.phone,
-          code: customer.code,
-          date: date,
-          total_amount: details.reduce( (p, c) => p + (c.price * c.quantity ), 0) + ' '+symbol,
-          discount_amount: discount_amount + ' '+symbol,
-          net_amount: (details.reduce( (p, c) => p + (c.price * c.quantity ), 0) -  discount_amount) + ' '+symbol,
-          data: function()
-          {
-            let _Rows = ''
-            details.forEach(function(item, index){
-              _Rows += `<tr>`
-              _Rows += `<td> ${ index+1 } </td>`
-              _Rows += `<td> ${ item.item.name } </td>`
-              _Rows += `<td> ${ item.price } ${ symbol }</td>`
-              _Rows += `<td> ${ item.quantity } ${ item.unit.name } </td>`
-              _Rows += `<td> ${ item.price * item.quantity } ${ symbol }</td>`
-              _Rows += `</tr>`
-            })
-            
-            return _Rows
-          },
-        })
-          .then(res=>{
-            SaleModel.ClearForm()
-          })
+        localStorage.setItem('_SYSTEM_INFOS', JSON.stringify(res.data[0]))
+        DirectPaymentModel.sale_id = res.data[1]
+        
        
       })
       .catch(error=>{
@@ -697,27 +876,46 @@ const AddItemFn = () => {
     item: null,
     stock: null,
     price: null,
+    batch_item: null,
     quantity: null,
+    discount: null,
+    remarks: null,
   })
 }
 
-const GetPriceOfItemFn = (item, stock, unit, Item) => 
+const GetPriceOfItemFn = (item, stock, unit, Item, batch_item = null) => 
 {
   if(
     stock?.inventory.some(i => i.item_id == item?.id)
   )
   {
-    const inventory = stock?.inventory.filter(i => i.item_id == item?.id)[0]
+    let inventory = {}
+    if( !item.is_on_batch_no && batch_item == null ) 
+    {
+      inventory = stock?.inventory.filter(i => i.item_id == item?.id)[0]
+    }
+    else{
+      inventory = batch_item
+    }
+
 
     if(item?.unit_id ==unit?.id)
-      Item.final_price =  Item.price = exchange_currency(Currencies.value?.filter(c => c.currency_id == SaleModel.currency)[0]?.currency_id, Number(item?.is_raw? inventory?.price:inventory?.final_price) )
-    else
-      Item.final_price = Item.price = exchange_currency(Currencies.value?.filter(c => c.currency_id == SaleModel.currency)[0]?.currency_id, Number(item?.is_raw? inventory?.price:inventory?.final_price) * item?.units.filter(u => u.unit_id == unit.id)[0]?.equivalent / item?.units.filter(u => u.unit_id == unit.id)[0]?.quantity)
-  
+    {  Item.final_price  = +Number( exchange_currency(Currencies.value?.filter(c => c.currency_id == SaleModel.currency)[0]?.currency_id, Number( inventory?.price) )).toFixed(2)
+      Item.price = +Number( exchange_currency(Currencies.value?.filter(c => c.currency_id == SaleModel.currency)[0]?.currency_id, Number(item?.is_raw || item?.is_packaging ? inventory?.price:inventory?.final_price) )).toFixed(2)
+    } else{
+      Item.final_price = +Number(exchange_currency(Currencies.value?.filter(c => c.currency_id == SaleModel.currency)[0]?.currency_id, Number( inventory?.price) * item?.units.filter(u => u.unit_id == unit.id)[0]?.equivalent / item?.units.filter(u => u.unit_id == unit.id)[0]?.quantity)).toFixed(2)
+      Item.price = +Number(exchange_currency(Currencies.value?.filter(c => c.currency_id == SaleModel.currency)[0]?.currency_id, Number(item?.is_raw || item?.is_packaging ? inventory?.price:inventory?.final_price) * item?.units.filter(u => u.unit_id == unit.id)[0]?.equivalent / item?.units.filter(u => u.unit_id == unit.id)[0]?.quantity)).toFixed(2)
+    }
   } 
+  else {
+    ReportModels.ShowErrorMsg = true
+    ReportModels.ErrorMsg  = 'جنس په ګدام کي ندی موجود'
+  }
 }
 
 onBeforeMount(async() => {
+  
+  
   SaleModel.bill_no = (JSON.parse(localStorage.getItem('_SYSTEM_INFOS'))).sale_no
   if(!Customers.value)
   {
@@ -794,6 +992,18 @@ onBeforeMount(async() => {
         Visitors.value = Response.data.data
       })
   }
+  if(!Tills.value.length)
+  {
+    axiosIns.get(`/general/resources/${
+      btoa(JSON.stringify({
+        _class: 'FinancialReports',
+        _method_name: 'get_till_resource',
+      }))
+    }`)
+      .then(Response=>{
+        Tills.value = Response.data.data.filter(t => t.status == 1)
+      })
+  }
 })
 
 function exchange_currency(currency, amount)
@@ -807,11 +1017,36 @@ function exchange_currency(currency, amount)
   Currencies.value?.forEach(c=>{
     if(currency == c.currency_id)
     {
-      exchanged = ((c.rate / c.amount) / 1) * amount
+      exchanged = ((c.amount / c.rate) / 1) * amount
     }
   })
 
   return +Number(exchanged).toFixed(2)
+}
+ 
+const injectStockType = item => {
+  if(item.is_raw) return 'raw-item'
+  else if(item.is_packaging) return 'packaging-item'
+  else if(item.is_product) return 'product-item'
+  else if(item.is_semi_raw) return 'semi-raw-item'
+}
+
+const PrintGatepassFn = () => {
+  print('/print/gate_pass_printout', {
+    items: function(){
+      let itemRows = ''
+      SaleModel.Items.forEach(item=>{
+        itemRows += `<li> <span> ${ item.item.name } |</span>&nbsp;&nbsp;<span><code>${ item.quantity }</code> ${ item.unit.name }</span> </li>`
+      })
+            
+      return itemRows
+    },
+    customer: SaleModel.customer?.sname,
+    branch: SaleModel.remarks,
+    title: 'فروش اجناس',
+    branch_title: 'تفصیل:',
+
+  })
 }
 
 const GetExpenseOfExport = currency => {
@@ -869,6 +1104,7 @@ const SearchExportFn = () => {
 }
 
 const SetSale  = (sale, index) => {
+
   SaleModel.ClearForm()
 
   SaleModel.customer = Customers.value.filter( s => s.id == sale.customer_id )[0]
@@ -877,6 +1113,7 @@ const SetSale  = (sale, index) => {
   SaleModel.bill_no = sale.bill_no
   SaleModel.remarks = sale.remarks
   SaleModel.is_update = true
+  SaleModel.discount_amount = sale.discount_amount
   SaleModel.sale_id = sale.id
   SaleModel.Items = sale.details.map(item => item = {
     id: item.id,
@@ -884,12 +1121,15 @@ const SetSale  = (sale, index) => {
     stock: Stocks.value.filter(s => s.id == item.stock_id)[0],
     quantity: item.quantity,
     price: item.price,
+    discount: item.discount,
+    final_price: item.price - (item.profit / item.quantity),
     unit: Units.value.filter(u => u.id == item.unit_id)[0],
+    batch_item: item.batch_no ? Stocks.value.filter(s => s.id == item.stock_id)[0].inventory.filter(i => i.item_id == item.item_id && i.batch_no == item.batch_no)[0] : null, 
     is_update: true,
     remarks: item.remarks,
   })
-}
 
+}
 
 const SetExport  = (exp, index) => {
   SaleModel.ClearForm()
@@ -908,6 +1148,126 @@ const SetExport  = (exp, index) => {
     final_price: item.price,
     unit: Units.value.filter(u => u.id == item.unit_id)[0],
   })
+}
+
+const OnDirectPaymentFn = () => {
+  if(!DirectPaymentModel.amount) { DirectPaymentModel.Validation.amount = true } else { DirectPaymentModel.Validation.amount = false }
+  if(!DirectPaymentModel.till) { DirectPaymentModel.Validation.till = true } else { DirectPaymentModel.Validation.till = false }
+  if(!DirectPaymentModel.Validation.amount && !DirectPaymentModel.Validation.till)
+  {
+    DirectPaymentModel.loading = true
+    axiosIns.post('/general/actions', {
+      _class: 'FianancialActions',
+      _validation_class: 'CreateJournalEntryRequest',
+      _method_name: "create_journal_entry",
+      debit_type: {
+        value: "Customers",
+        key: 'customer',
+      },
+      credit_type: {
+        value: 'Tills',
+        key: 'till',
+      },
+      exchange_type: 1,
+      credit_currency: {
+        currency_id: SaleModel.currency,
+      },
+      debit_currency: {
+        currency_id: SaleModel.currency,
+      },
+      debit_account: {
+        id: SaleModel.customer.id,
+        name: SaleModel.customer.name,
+      },
+      credit_account: {
+        id: DirectPaymentModel.till.id,
+        name: DirectPaymentModel.till.name,
+      },
+      amount: +DirectPaymentModel.amount,
+      exchange_rate: 1,
+      bill_no: DirectPaymentModel.sale_id,
+      exchanged_amount: +DirectPaymentModel.amount,
+      remarks: DirectPaymentModel.remarks,
+      date: SaleModel.date,
+    })
+      .then(Response=>{
+        ReportModels.ShowSuccessMsg = true
+
+        onDialogCloseFn()
+
+      })
+      .catch(Error=>{
+        ReportModels.ShowErrorMsg = true
+        ReportModels.ErrorMsg = Error.response.data.message
+      })
+      .finally(()=> DirectPaymentModel.loading = false)
+  }
+}
+
+const onDialogCloseFn = () => {
+  const details = SaleModel.Items
+  const symbol = Currencies.value.filter(c => c.currency_id == SaleModel.currency)[0].symbol
+  const customer = SaleModel.customer
+  const date = new Date(SaleModel.date).toLocaleDateString()
+  const discount_amount = SaleModel.discount_amount
+  const old_balance = SaleModel.balance
+  const new_balance = ((SaleModel.balance + details.reduce( (p, c) => p + (c.price * c.quantity ), 0)) - (+DirectPaymentModel.amount + +discount_amount)) + ' '+symbol
+
+  print('/print/invoice_printout', {
+    old_balance,
+    new_balance,
+    credit_amount: DirectPaymentModel.amount + ' ' + symbol,
+    name: customer.sname,
+    phone: customer.phone,
+    code: customer.code,
+    date: date,
+    total_amount: details.reduce( (p, c) => p + (c.price * c.quantity ), 0) + ' '+symbol,
+    discount_amount: discount_amount + ' '+symbol,
+    net_amount: (details.reduce( (p, c) => p + (c.price * c.quantity ), 0) -  discount_amount) + ' '+symbol,
+    Header: function(){
+      return `
+      <tr>
+                <th>#</th>
+                <th>جنس</th>
+                <th>قیمت</th>
+                ${ details.some(i => i.is_print_remarks == true) ? '<th> تفصیل</th>' : ''}
+                <th>تعداد / مقدار</th>
+                <th>جمله</th>
+            </tr>
+      `
+    },
+    data: function()
+    {
+      let _Rows = ''
+      details.forEach(function(item, index){
+        let _unit  = ''
+        if(item.item.unit_id != item.unit.id)
+        {
+          let unit = item.item.units[item.item.units.findIndex(u => u.unit_id == item.unit.id)]
+        
+          _unit=   ' ( '+ (item.quantity / unit.quantity) * unit.equivalent + ' '+ item.item.unit.name + ') '
+        }
+        _Rows += `<tr>`
+        _Rows += `<td> ${ index+1 } </td>`
+        _Rows += `<td> ${ item.item.name } </td>`
+        _Rows += `<td> ${ item.price } ${ symbol }</td>`
+        if( details.some(i => i.is_print_remarks == true) ) _Rows += `<td> ${ item.is_print_remarks ? item.remarks : '' }</td>`
+        _Rows += `<td> ${ item.quantity } ${ item.unit.name } ${_unit} </td>`
+        _Rows += `<td> ${ item.price * item.quantity } ${ symbol }</td>`
+        _Rows += `</tr>`
+      })
+            
+      return _Rows
+    },
+  })
+    .then(res=>{
+      SaleModel.ClearForm()
+      isDialogVisible.value = false
+      DirectPaymentModel.amount = 0
+      DirectPaymentModel.total_amount = 0
+      DirectPaymentModel.till = null
+      DirectPaymentModel.remarks = null
+    })
 }
 </script>
 

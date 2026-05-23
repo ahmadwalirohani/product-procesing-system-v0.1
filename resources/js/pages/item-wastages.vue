@@ -30,7 +30,6 @@
                 <VIcon icon="tabler-circle-plus" />
               </VBtn>
             </template>
-
             <!-- Dialog close btn -->
             <DialogCloseBtn @click="isDialogVisible = !isDialogVisible" />
 
@@ -97,6 +96,11 @@
               </VCardText>
 
               <VCardText class="d-flex justify-end flex-wrap gap-3">
+                <VCheckbox
+                  v-model="ItemFormModel.is_expense"
+                  label="په تاوان کي اضافه"
+                />
+
                 <VBtn
                   variant="tonal"
                   color="secondary"
@@ -122,6 +126,58 @@
             single-line
             hide-details
           />
+          <VRow>
+            <VCol cols="4">
+              <VAutocomplete
+                v-model="ReportModels.items"
+                multiple
+                :items="Items"
+                item-value="id"
+                item-title="name"
+                label="جنس انتخاب"
+              />
+            </VCol>
+            <VCol cols="3">
+              <VTextField
+                v-model="ReportModels.start_date"
+                type="date"
+                label="شروع تاریخ"
+              />
+            </VCol>
+            <VCol cols="3">
+              <VTextField
+                v-model="ReportModels.end_date"
+                type="date"
+                label="ختم تاریخ"
+              />
+            </VCol>
+            <VCol cols="2">
+              <VBtn
+                :loading="ReportModels.Loading"
+                @click=" ReportModels.is_filter = true, LoadData()"
+              >
+                <VIcon icon="tabler-search" />
+              </VBtn>
+              <VBtn
+                color="default"
+                class="mr-5"
+                @click="PrintReportFn"
+              >
+                <VIcon icon="tabler-printer" />
+              </VBtn>
+            </VCol>
+            
+          <!--
+            <VCol>
+            <VBtn
+            :loading="ReportModels.Loading"
+            color="secondary"
+            >
+            <VIcon icon="tabler-printer" />
+            </VBtn>
+            </VCol> 
+          -->
+          </VRow>
         </div>
       </VCardTitle>
       <VDataTable
@@ -136,7 +192,7 @@
           {{ item.raw.stock.name }}
         </template>
         <template #item.quantity="{ item }">
-          {{ item.raw.quantity }} {{ item.raw.item.unit }}
+          {{ item.raw.quantity }} {{ item.raw.item.unit.name }}
         </template>
         <template #item.price="{ item }">
           {{ item.raw.price }} {{ item.raw.currency.symbol }}
@@ -148,14 +204,15 @@
           {{ item.raw.quantity * item.raw.price }} {{ item.raw.currency.symbol }}
         </template>
       </VDataTable>
-      <div><span>جمله ضایعات :-</span> <code>{{ DataRows.reduce((p,c)=> p + ( c.price * c.quantity ),0) }}</code></div>
+      <div><span>جمله ضایعات :-</span> <code>{{ DataRows.reduce((p,c)=> p + +( c.price * c.quantity ),0) }}</code></div>
+      <div><span>جمله ضایعات اندازه :-</span> <code>{{ DataRows.reduce((p,c)=> p + +( c.quantity ),0) }}</code></div>
     </VCard>
   </div>
 </template>
 
 <script setup>
 import axiosIns from '@/plugins/axios'
-import { onBeforeMount, reactive, ref } from 'vue'
+import print from '@/plugins/print'
 import { VDataTable } from 'vuetify/labs/VDataTable'
 
 const isDialogVisible = ref(false)
@@ -166,6 +223,7 @@ const ItemFormModel = reactive({
   quantity: null,
   remarks: null,
   Storeloading: false,
+  is_expense: false,
   ClearForm: function()
   {
     this.item = null
@@ -173,6 +231,7 @@ const ItemFormModel = reactive({
     this.quantity = null
     this.remarks = null
     this.Storeloading = false
+    this.is_expense = false
   },
   Validation: {
     item: false,
@@ -186,11 +245,19 @@ const ReportModels = reactive({
   ShowSuccessMsg: false,
   ErrorMsg: '',
   search: '',
+  start_date: new Date().toISOString().split('T')[0],
+  end_date: new Date().toISOString().split('T')[0],
+  filter: null,
+  items: [],
+  currency: null,
+  is_filter: false,
+  Loading: false,
 })
 
 const DataRows = ref([])
 const Stocks = ref(undefined)
 const Items = ref(undefined)
+const search = ref('')
 
 
 const headers = ref([
@@ -259,7 +326,8 @@ const onSubmit = () => {
         ReportModels.ShowSuccessMsg = true
         ItemFormModel.ClearForm()
         isDialogVisible.value = false
-        DataRows.value = res.data.data
+
+        //DataRows.value = res.data.data
       })
       .catch(error=>{
         ReportModels.ErrorMsg = error.response.data.message
@@ -291,19 +359,67 @@ onBeforeMount(async() => {
       })))
     }`)
       .then(Response=>{
-        Stocks.value = Response.data.data.filter(s => s.type == 'raw-item' || s.type == 'extra-item')
+        Stocks.value = Response.data.data
       })
   }
+  
+})
+
+const LoadData = () => {
+  ReportModels.Loading = true
   axiosIns.get(`/general/resources/${
-    btoa(encodeURIComponent(JSON.stringify({
-      _class: 'StockReports',
-      _method_name: 'get_item_wastages',
-    })))
+    btoa(encodeURIComponent(JSON.stringify(Object.assign({},
+      {
+        _class: 'StockReports',
+        _method_name: 'get_item_wastages',
+      }, ReportModels))))
   }`)
     .then(Response=>{
       DataRows.value = Response.data.data
     })
-})
+    .finally(()=> ReportModels.Loading = false)
+}
+
+const PrintReportFn = () => {
+  print('/print/report_printout', {
+    info: '',
+    title: 'ضایعاتو راپور',
+    header: function (){
+      let Header = ''
+
+      Header += `
+      <tr>
+        <th>No</th>
+        <th>ګدام</th>
+        <th>جنس</th>
+        <th>تعداد</th>
+        <th>قیمت</th>
+        <th>جمله مبلغ</th>
+        <th>تفصیل</th>
+        </tr>
+      `
+      
+      return Header
+    },
+    data: function(){
+      let Rows = ''
+
+      DataRows.value.forEach(function(item, index){
+        Rows +=` <tr> `
+        Rows +=` <td> ${ index +1 } </td> `
+        Rows +=` <td> ${ item.stock.name } </td> `
+        Rows +=` <td> ${ item.item.name } </td> `
+        Rows +=` <td> ${ item.quantity } ${ item.item.unit.name } </td> `
+        Rows +=` <td> ${ item.price } ${ item.currency.symbol }</td> `
+        Rows +=` <td> ${ item.price * item.quantity } ${ item.currency.symbol }</td> `
+        Rows +=` <td> ${ item.remarks || '' } </td> `
+        Rows +=` </tr> `
+      })
+
+      return Rows
+    },
+  })
+}
 </script>
 
 <style lang="sass">

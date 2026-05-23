@@ -8,4 +8,9 @@ use Illuminate\Database\Eloquent\Model;
 class Currency extends Model
 {
     use HasFactory;
+
+    public function scopeGetDefault($query): void
+    {
+        $query->whereIsDefault(1);
+    }
 }

@@ -14,7 +14,7 @@ return new class extends Migration {
             $table->id();
             $table->string('process_id')->unique();
             $table->foreignId('item_id')->constrained('items')->cascadeOnDelete();
-            $table->foreignId('stock_id')->constrained('items')->cascadeOnDelete();
+            $table->foreignId('stock_id')->constrained('stocks')->cascadeOnDelete();
             $table->foreignId('unit_id')->constrained('units')->cascadeOnDelete();
             $table->double('processed_quantity')->default(0);
             $table->double('wastage_quantity')->default(0);

@@ -19,7 +19,10 @@ return new class extends Migration {
             $table->double('total_amount')->default(0);
             $table->double('paid_amount')->default(0);
             $table->double('remaining_amount')->default(0);
+            $table->decimal('expense_amount', 20, 2)->default(0);
             $table->boolean('is_finalized')->default(0);
+            $table->boolean('is_holded')->default(0);
+            $table->boolean('is_added_to_stock')->default(0);
             $table->foreignId('created_user_id')->constrained('users')->cascadeOnDelete();
             $table->timestamps();
         });

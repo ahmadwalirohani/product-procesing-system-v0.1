@@ -73,6 +73,35 @@
               <VIcon icon="tabler-search" />
             </VBtn>
           </VCol>
+          <VCol>
+            <VMenu
+              v-model="ReportModels.VisitorMenu"
+              :close-on-content-click="false"
+              location="top"
+            >
+              <template #activator="{ props }">
+                <VBtn
+                  color="dark"
+                  v-bind="props"
+                >
+                  کمیشنکار 
+                </VBtn>
+              </template>
+
+              <VCard min-width="300">
+                <VCardTitle />
+                <VCardText class="mt-5">
+                  <VAutocomplete
+                    v-model="ReportModels.commissioner"
+                    :items="Visitors"
+                    item-title="name"
+                    item-value="id"
+                    label="کمیشنکار انتخاب"
+                  />
+                </VCardText>
+              </VCard>
+            </VMenu>
+          </VCol>
           <!--
             <VCol>
             <VBtn
@@ -87,7 +116,10 @@
       </VCardText>
       <VDivider />
       <VCardText>
-        <VTable height="65vh" fixed-header>
+        <VTable
+          height="65vh"
+          fixed-header
+        >
           <thead>
             <tr>
               <th>#</th>
@@ -102,7 +134,10 @@
             </tr>
           </thead>
           <tbody>
-            <template v-for="(sale, index) in ReportData" :key="index">
+            <template
+              v-for="(sale, index) in ReportData"
+              :key="index"
+            >
               <tr>
                 <td>
                   <IconBtn @click="sale.is_expand = !sale.is_expand">
@@ -114,6 +149,18 @@
                       "
                     />
                   </IconBtn>
+                  <IconBtn
+                    title="Print Sale Bill"
+                    @click="PrintSaleBillFn(sale)"
+                  >
+                    <VIcon icon="tabler-printer" />
+                  </IconBtn>
+                  <IconBtn
+                    title="Print Gate  Pass"
+                    @click="PrintGatepassFn(sale)"
+                  >
+                    <VIcon icon="tabler-printer" />
+                  </IconBtn>
                 </td>
                 <td>{{ index + 1 }}</td>
                 <td>{{ sale.customer.name }} {{ sale.customer.code }}</td>
@@ -122,24 +169,23 @@
                 </td>
                 <td>{{ new Date(sale.created_at).toDateString() }}</td>
                 <td>
-                  <code
-                    >{{ sale.total_amount }} {{ sale.currency.symbol }}</code
-                  >
+                  <code>{{ sale.total_amount }} {{ sale.currency.symbol }}</code>
                 </td>
                 <td>
-                  <code
-                    >{{ sale.discount_amount }} {{ sale.currency.symbol }}</code
-                  >
+                  <code>{{ sale.discount_amount }} {{ sale.currency.symbol }}</code>
                 </td>
                 <td>
-                  <code
-                    >{{
-                      sale.details.reduce((p, c) => p + c.profit, 0).toFixed(2)
-                    }}
-                    {{ sale.currency.symbol }}</code
-                  >
+                  <code>{{
+                          sale.details.reduce((p, c) => p + c.profit, 0).toFixed(2)
+                        }}
+                    {{ sale.currency.symbol }}</code>
                 </td>
-                <td>{{ sale.remarks }}</td>
+                <td>
+                  <VChip v-if="typeof sale.commissioner == 'object'">
+                    {{ sale.commissioner?.name }}
+                  </VChip>
+                  {{ sale.remarks }}
+                </td>
               </tr>
               <tr
                 v-show="sale.is_expand"
@@ -150,30 +196,40 @@
                 <th>تعداد / وزن</th>
                 <th>قیمت</th>
                 <th>جمله</th>
-                <th colspan="2">تفصیل</th>
+                <th>تخفیف</th>
+                <th colspan="3">
+                  تفصیل
+                </th>
               </tr>
-              <template v-for="(item, i) in sale.details" :key="i">
+              <template
+                v-for="(item, i) in sale.details"
+                :key="i"
+              >
                 <tr
                   v-show="sale.is_expand"
                   v-if="sale.id == item.sale_id"
                   style="background-color: rgb(255 146 0 / 7%) !important"
                 >
                   <td>{{ i + 1 }}</td>
-                  <td>{{ item.item.name }}</td>
+                  <td>
+                    {{ item.item.name }} &nbsp;&nbsp;&nbsp; <VChip v-if="item.batch_no">
+                      {{ item.batch_no }}-#
+                    </VChip>
+                  </td>
                   <td>{{ item.quantity }} {{ item.unit.name }}</td>
                   <td>
-                    <code
-                      >{{ Number(item.price).toFixed(2) }}
-                      {{ sale.currency.symbol }}</code
-                    >
+                    <code>{{ Number(item.price).toFixed(2) }}
+                      {{ sale.currency.symbol }}</code>
                   </td>
                   <td>
-                    <code
-                      >{{ Number(item.price * item.quantity).toFixed(2) }}
-                      {{ sale.currency.symbol }}</code
-                    >
+                    <code>{{ Number(item.price * item.quantity).toFixed(2) }}
+                      {{ sale.currency.symbol }}</code>
                   </td>
-                  <td colspan="2">
+                  <td>
+                    <code>{{ Number(item.discount).toFixed(2) }}
+                      {{ sale.currency.symbol }}</code>
+                  </td>
+                  <td colspan="3">
                     {{ item.remarks }}
                   </td>
                 </tr>
@@ -189,18 +245,16 @@
               Number(
                 ReportData?.reduce((p, c) => p + c.total_amount, 0)
               ).toFixed(2)
-            }}</code
-          >
-          <br />
+            }}</code>
+          <br>
           <span>جمله تخفیف :-</span>
           <code>
             {{
               Number(
                 ReportData?.reduce((p, c) => p + c.discount_amount, 0)
               ).toFixed(2)
-            }}</code
-          >
-          <br />
+            }}</code>
+          <br>
           <span>جمله ګټه :-</span>
           <code>
             {{
@@ -210,9 +264,8 @@
                   0
                 )
               ).toFixed(2)
-            }}</code
-          >
-          <br />
+            }}</code>
+          <br>
         </div>
       </VCardText>
     </VCard>
@@ -220,8 +273,9 @@
 </template>
 
 <script setup>
-import axiosIns from "@/plugins/axios";
-import { onBeforeMount, reactive, ref } from "vue";
+import axiosIns from "@/plugins/axios"
+import print from '@/plugins/print'
+
 
 const ReportModels = reactive({
   customer: null,
@@ -232,16 +286,20 @@ const ReportModels = reactive({
   currency: null,
   is_filter: false,
   Loading: false,
-});
+  commissioner: null,
+  VisitorMenu: false,
+})
 
-const ReportData = ref(undefined);
-const Customer = ref(undefined);
-const Items = ref(undefined);
-const Currencies = ref(undefined);
+const Visitors = ref([])
+
+const ReportData = ref(undefined)
+const Customer = ref(undefined)
+const Items = ref(undefined)
+const Currencies = ref(undefined)
 
 onBeforeMount(async () => {
   if (!ReportData.value) {
-    LoadData();
+    LoadData()
   }
 
   if (!Customer.value) {
@@ -252,12 +310,12 @@ onBeforeMount(async () => {
             _class: "AccountsReports",
             _method_name: "get_account_as_items",
             _account: "Customer",
-          })
-        )}`
+          }),
+        )}`,
       )
-      .then((Response) => {
-        Customer.value = Response.data.data;
-      });
+      .then(Response => {
+        Customer.value = Response.data.data
+      })
   }
   if (!Currencies.value) {
     axiosIns
@@ -267,13 +325,13 @@ onBeforeMount(async () => {
             JSON.stringify({
               _class: "SettingReport",
               _method_name: "get_currencies_as_items",
-            })
-          )
-        )}`
+            }),
+          ),
+        )}`,
       )
-      .then((Response) => {
-        Currencies.value = Response.data.data;
-      });
+      .then(Response => {
+        Currencies.value = Response.data.data
+      })
   }
   if (!Items.value) {
     axiosIns
@@ -283,17 +341,32 @@ onBeforeMount(async () => {
             JSON.stringify({
               _class: "StockReports",
               _method_name: "get_items_as_items",
-            })
-          )
-        )}`
+            }),
+          ),
+        )}`,
       )
-      .then((Response) => {
-        Items.value = Response.data.data;
-      });
+      .then(Response => {
+        Items.value = Response.data.data
+      })
   }
-});
+
+  
+  if(!Visitors.value.length)
+  {
+    axiosIns.get(`/general/resources/${
+      btoa(JSON.stringify({
+        _class: 'AccountsReports',
+        _method_name: 'get_account_as_items',
+        _account: 'Commissioner',
+      }))
+    }`)
+      .then(Response=>{
+        Visitors.value = Response.data.data
+      })
+  }
+})
 function LoadData() {
-  ReportModels.Loading = true;
+  ReportModels.Loading = true
   axiosIns
     .get(
       `/general/resources/${btoa(
@@ -305,19 +378,65 @@ function LoadData() {
                 _class: "StockReports",
                 _method_name: "get_sale_report",
               },
-              ReportModels
-            )
-          )
-        )
-      )}`
+              ReportModels,
+            ),
+          ),
+        ),
+      )}`,
     )
-    .then((Response) => {
-      ReportData.value = Response.data.data;
-      ReportModels.Loading = false;
+    .then(Response => {
+      ReportData.value = Response.data.data
+      ReportModels.Loading = false
     })
-    .catch((Error) => {
-      ReportModels.Loading = false;
-    });
+    .catch(Error => {
+      ReportModels.Loading = false
+    })
+}
+
+const PrintSaleBillFn = sale => {
+  print('/print/invoice_printout', {
+    name: sale.customer.name,
+    phone: sale.customer.phone ?? '',
+    code: sale.customer.code,
+    bill_no: sale.bill_no,
+    date: new Date(sale.created_at).toDateString(),
+    total_amount: sale.details.reduce( (p, c) => p + (c.price * c.quantity ), 0) + ' '+ sale.currency.symbol,
+    discount_amount: sale.discount_amount + ' '+ sale.currency.symbol,
+    net_amount: (sale.details.reduce( (p, c) => p + (c.price * c.quantity ), 0) -  sale.discount_amount) + ' '+ sale.currency.symbol,
+    data: function()
+    {
+      let _Rows = ''
+      sale.details.forEach(function(item, index){
+        _Rows += `<tr>`
+        _Rows += `<td> ${ index+1 } </td>`
+        _Rows += `<td> ${ item.item.name } </td>`
+        _Rows += `<td> ${ item.price } ${ sale.currency.symbol }</td>`
+        _Rows += `<td> ${ item.quantity } ${ item.unit.name } </td>`
+        _Rows += `<td> ${ item.price * item.quantity } ${ sale.currency.symbol }</td>`
+        _Rows += `</tr>`
+      })
+            
+      return _Rows
+    },
+  })
+}
+
+const PrintGatepassFn = sale => {
+  print('/print/gate_pass_printout', {
+    items: function(){
+      let itemRows = ''
+      sale.details.forEach(item=>{
+        itemRows += `<li> <span> ${ item.item.name } |</span>&nbsp;&nbsp;<span><code>${ item.quantity }</code> ${ item.unit.name }</span> </li>`
+      })
+            
+      return itemRows
+    },
+    customer: sale.customer.name,
+    branch: sale.remarks,
+    title: 'فروش اجناس',
+    branch_title: 'تفصیل:',
+
+  })
 }
 </script>
 

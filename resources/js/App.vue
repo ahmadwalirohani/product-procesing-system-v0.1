@@ -1,8 +1,8 @@
 <script setup>
-import { useTheme } from 'vuetify'
 import ScrollToTop from '@core/components/ScrollToTop.vue'
 import { useThemeConfig } from '@core/composable/useThemeConfig'
 import { hexToRgb } from '@layouts/utils'
+import { useTheme } from 'vuetify'
 
 const {
   syncInitialLoaderTheme,
@@ -17,6 +17,16 @@ const { global } = useTheme()
 syncInitialLoaderTheme()
 syncConfigThemeWithVuetifyTheme()
 handleSkinChanges()
+
+function disableCtrlP(event) {
+  if (event.ctrlKey && event.keyCode === 80) {
+    // Prevent the default action (e.g., printing)
+    event.preventDefault()
+  }
+}
+
+// Attach the event listener to the 'keydown' event
+document.addEventListener('keydown', disableCtrlP)
 </script>
 
 <template>

@@ -19,6 +19,7 @@ return new class extends Migration {
             $table->boolean('is_packaging')->default(0);
             $table->boolean('is_product')->default(0);
             $table->boolean('is_semi_raw')->default(0);
+            $table->boolean('is_on_batch_no')->default(0);
             $table->boolean('status')->default(1);
             $table->foreignId('created_user_id')->constrained('users')->cascadeOnDelete();
             $table->foreignId('item_category_id')->constrained('item_categories')->cascadeOnDelete();

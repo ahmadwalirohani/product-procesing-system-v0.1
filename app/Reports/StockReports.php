@@ -5,15 +5,23 @@ use App\Http\Resources\GlobalModelResource;
 use App\Models\Currency;
 use App\Models\Inventory;
 use App\Models\Item;
+use App\Models\ItemBalanceSheet;
 use App\Models\ItemCategory;
 use App\Models\ItemExport;
 use App\Models\ItemPick;
+use App\Models\ItemProcessing;
+use App\Models\ItemProcessingItems;
 use App\Models\ItemProduction;
+use App\Models\ItemProductionIngredient;
 use App\Models\ItemWastage;
 use App\Models\JournalEntry;
 use App\Models\PickInventory;
 use App\Models\Purchase;
+use App\Models\PurchaseDetails;
+use App\Models\PurchaseOrders;
+use App\Models\ReturnedSaleItems;
 use App\Models\Sale;
+use App\Models\SaleDetails;
 use App\Models\Stock;
 use App\Models\Unit;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -24,7 +32,7 @@ class StockReports
     protected static array $resolveType = [
         'raw-item' => 'خام اجناس',
         'extra-item' => 'متفرقه اجناس',
-        'processed-item' => 'پیک اجناس',
+        'processed-item' => 'تولیدي اجناس',
         'packaging-item' => 'فکیجینګ اجناس',
         'semi-raw-item' => 'نیمه خامو اجناس',
     ];
@@ -47,7 +55,7 @@ class StockReports
     public static function get_unit_resource(?object $payload = null): JsonResource
     {
         return new GlobalModelResource(
-            Unit::all()
+            Unit::whereStatus(true)->get()
         );
     }
     public static function get_stock_resource(?object $payload = null): JsonResource
@@ -63,7 +71,7 @@ class StockReports
         return new GlobalModelResource(
             Item::with(['units', 'unit'])
                 ->when(isset($payload->is_raw), function ($query) use ($payload) {
-                    if (isset($payload->is_inventory)) {
+                    if (isset ($payload->is_inventory)) {
                         return $query->with([
                             'inventory'
                         ]);
@@ -76,7 +84,7 @@ class StockReports
                 })
 
                 ->where('status', 1)
-                ->select(DB::raw('CONCAT(name,"   |   ",code) as name , id,is_raw,is_product,is_semi_raw,is_packaging,unit_id'))
+                ->select(DB::raw('CONCAT(name,"   |   ",code) as name ,is_on_batch_no, id,is_raw,is_product,is_semi_raw,is_packaging,unit_id'))
                 ->get()
         );
     }
@@ -129,7 +137,17 @@ class StockReports
     public static function get_item_wastages(object $payload): JsonResource
     {
         return new GlobalModelResource(
-            ItemWastage::with(['item', 'stock', 'currency'])->get()
+            ItemWastage::
+                when(count($payload->items) > 0, function ($query) use ($payload) {
+                    $query->whereIn('item_id', (array) $payload->items);
+                })
+                ->when(
+                    $payload->start_date && $payload->end_date,
+                    function ($query) use ($payload) {
+                        return $query->whereBetween(DB::raw('DATE(created_at)'), [$payload->start_date, $payload->end_date]);
+                    }
+                )
+                ->with(['item', 'stock', 'currency'])->get()
         );
     }
 
@@ -137,9 +155,9 @@ class StockReports
     {
         return new GlobalModelResource(
             $payload->type->value == 'Suppliers'
-            ? Purchase::with(['details', 'currency'])->where('supplier_id', $payload->account->id)
+            ? Purchase::with(['details', 'currency'])->whereRaw('total_amount > paid_amount && remaining_amount > 0')->where('supplier_id', $payload->account->id)
                 ->get()
-            : Sale::where('consignee_id', $payload->account->id)->get()
+            : Sale::with(['details', 'currency'])->whereRaw('total_amount > paid_amount && remaining_amount > 0')->where('customer_id', $payload->account->id)->get()
         );
     }
 
@@ -216,20 +234,26 @@ class StockReports
             // )
         );
     }
-
     public static function get_sale_report(?object $payload = null): JsonResource
     {
         return new GlobalModelResource(
             Sale::with([
                 'details',
                 'customer',
-                'currency'
+                'currency',
+                'commissioner'
             ])
                 ->where('is_external', 0)
                 ->when(
                     $payload->is_filter && $payload->customer,
                     function ($query) use ($payload) {
                         return $query->where('customer_id', $payload->customer->id);
+                    }
+                )
+                ->when(
+                    $payload->is_filter && $payload->commissioner,
+                    function ($query) use ($payload) {
+                        return $query->where('commissioner_id', $payload->commissioner);
                     }
                 )
                 ->when(
@@ -310,6 +334,27 @@ class StockReports
         );
     }
 
+    public static function get_sale_details_items(object $payload): JsonResource
+    {
+        return new GlobalModelResource(
+            DB::table('sale_details')
+                ->join('sales', 'sale_id', 'sales.id')
+                ->join('customers', 'sales.customer_id', 'customers.id')
+                ->join('currencies', 'sales.currency_id', 'currencies.id')
+                ->join('items', 'sale_details.item_id', 'items.id')
+                ->join('units', 'sale_details.unit_id', 'units.id')
+                ->whereRaw('sales.bill_no LIKE ? AND sale_details.return_quantity < sale_details.quantity', ["%" . $payload->bill_no . "%"])
+                ->selectRaw('sale_details.* ,currencies.id as currency,customers.id as customer_id, customers.name as customer , items.name as item , currencies.symbol , sales.bill_no , sales.created_at , units.name as unit , 0 as r_quantity, sale_details.price as r_price, "" as r_remarks, false as is_selected')
+                ->get()
+        );
+    }
+
+    public static function get_refunded_items(): JsonResource
+    {
+        return new GlobalModelResource(
+            ReturnedSaleItems::with(['stock', 'item', 'unit', 'sale_details'])->orderByDesc('id')->get()
+        );
+    }
 
 
     public static function get_pending_purchases(object $payload): JsonResource
@@ -454,10 +499,32 @@ class StockReports
         );
     }
 
+    public static function search_hold_purchase_by_bill(object $payload): JsonResource
+    {
+        return new GlobalModelResource(
+            Purchase::where('bill_no', 'LIKE', $payload->bill_no)
+                ->with(['details'])
+                ->whereIsHolded(1)
+                ->get()
+        );
+    }
+
+
+
     public static function get_item_production_report(object $payload): JsonResource
     {
         return new GlobalModelResource(
-            ItemProduction::with(['product', 'currency', 'expenses', 'ingredients'])
+            ItemProduction::
+                when(count($payload->items), function ($query) use ($payload) {
+                    $query->whereIn('product_id', (array) $payload->items);
+                })
+                ->when(
+                    $payload->start_date && $payload->end_date,
+                    function ($query) use ($payload) {
+                        return $query->whereBetween(DB::raw('DATE(created_at)'), [$payload->start_date, $payload->end_date]);
+                    }
+                )
+                ->with(['product', 'currency', 'expenses', 'ingredients'])
                 ->get()
         );
     }
@@ -487,9 +554,242 @@ class StockReports
                 ])
                 ->withExpenses()
                 ->where('export_no', 'LIKE', $payload->export_no)
-                ->whereStatus(1)
+                ->whereStatus(0)
                 ->get()
         );
     }
 
+    public static function get_items_balance_sheet(object $payload): JsonResource
+    {
+        $default_currency = Currency::where('is_default', 1)->first()->symbol;
+
+        return new GlobalModelResource(
+            ItemBalanceSheet::whereIn('item_id', (array) $payload->items)
+                ->when(
+                    $payload->start_date && $payload->end_date,
+                    function ($query) use ($payload) {
+                        return $query->whereBetween(DB::raw('DATE(created_at)'), [$payload->start_date, $payload->end_date]);
+                    }
+                )
+                ->select(
+                    'item_id',
+                    DB::raw('SUM(pu_amount) as total_pu_amount'),
+                    DB::raw('SUM(pu_quantity) as total_pu_quantity'),
+                    DB::raw('SUM(pu_r_quantity) as total_pu_r_quantity'),
+                    DB::raw('SUM(pu_r_amount) as total_pu_r_amount'),
+                    DB::raw('SUM(s_amount) as total_s_amount'),
+                    DB::raw('SUM(s_quantity) as total_s_quantity'),
+                    DB::raw('SUM(s_r_quantity) as total_s_r_quantity'),
+                    DB::raw('SUM(s_r_amount) as total_s_r_amount'),
+                    DB::raw('SUM(profit_amount) as total_profit_amount'),
+                    DB::raw('SUM(wa_amount) as total_wa_amount'),
+                    DB::raw('SUM(wa_quantity) as total_wa_quantity'),
+                    DB::raw('SUM(pr_amount) as total_pr_amount'),
+                    DB::raw('SUM(pr_quantity) as total_pr_quantity'),
+                    DB::raw('SUM(pr_i_amount) as total_pr_i_amount'),
+                    DB::raw('SUM(pr_i_quantity) as total_pr_i_quantity'),
+                    DB::raw('SUM(pr_e_amount) as total_pr_e_amount'),
+                    DB::raw('SUM(prd_i_amount) as total_prd_i_amount'),
+                    DB::raw('SUM(prd_i_quantity) as total_prd_i_quantity'),
+                    DB::raw('SUM(prd_e_amount) as total_prd_e_amount'),
+                    DB::raw('SUM(prd_in_amount) as total_prd_in_amount'),
+                    DB::raw('SUM(prd_in_quantity) as total_prd_in_quantity'),
+                )
+                ->groupBy('item_id')
+                ->get()->each(function ($item) use ($default_currency) {
+                    $item->item = Item::whereId($item->item_id)->with('unit')->select(['id', 'unit_id', 'name', 'code'])->first();
+                    $item->currency = $default_currency;
+                })
+        );
+    }
+
+    public static function get_item_balance_sheet_in_details(object $payload): JsonResource
+    {
+        return new GlobalModelResource(
+            ItemBalanceSheet::where('item_id', $payload->items)
+                ->when(
+                    $payload->start_date && $payload->end_date,
+                    function ($query) use ($payload) {
+                        return $query->whereBetween(DB::raw('DATE(created_at)'), [$payload->start_date, $payload->end_date]);
+                    }
+                )
+                ->get()
+        );
+    }
+
+    public static function get_item_process_report(object $payload): JsonResource
+    {
+        return new GlobalModelResource(
+            ItemProcessing::when(count($payload->items), function ($query) use ($payload) {
+                $query->whereIn('item_id', (array) $payload->items);
+            })
+                ->when(
+                    $payload->start_date && $payload->end_date,
+                    function ($query) use ($payload) {
+                        return $query->whereBetween(DB::raw('DATE(created_at)'), [$payload->start_date, $payload->end_date]);
+                    }
+                )
+                ->with(['item', 'items', 'expenses', 'unit', 'stock', 'user'])
+                ->get()
+        );
+    }
+
+
+    public static function get_item_details_report(object $payload) //: JsonResponse
+    {
+
+        $logs = collect(PurchaseDetails::with(['unit'])
+            ->where('item_id', $payload->item)
+            ->whereBetween(DB::raw('DATE(created_at)'), [$payload->start_date, $payload->end_date])
+            ->get([
+                'id',
+                'purchase_id',
+                'unit_id',
+                'quantity',
+                'price',
+                'remarks',
+                'created_at'
+            ])
+            ->each(function ($item) {
+                $item->action_type = 'جنس خریداري';
+                $purchase = Purchase::whereId($item->purchase_id)->first();
+                $item->bill_no = $purchase->bill_no;
+                $item->currency = Currency::whereId($purchase->currency_id)->first()->symbol;
+            }));
+
+
+        // then merge all sale details of the selected items in the range of dates with sales
+
+        $logs2 = SaleDetails::with('unit')
+            ->whereItemId($payload->item)
+            ->whereBetween(DB::raw('DATE(created_at)'), [$payload->start_date, $payload->end_date])
+            ->get([
+                'id',
+                'sale_id',
+                'unit_id',
+                'quantity',
+                'price',
+                'batch_no',
+                'discount',
+                'profit',
+                'remarks',
+                'created_at'
+            ])
+            ->each(function ($item) {
+                $item->action_type = 'جنس فروش';
+                $sale = Sale::whereId($item->sale_id)->first();
+                $item->bill_no = $sale->bill_no;
+                $item->currency = Currency::whereId($sale->currency_id)->first()->symbol;
+            });
+
+
+
+
+        // and merge all wastages of the item
+        $logs3 = ItemWastage::with('item')
+            ->whereItemId($payload->item)
+            ->whereBetween(DB::raw('DATE(created_at)'), [$payload->start_date, $payload->end_date])
+            ->get([
+                'id',
+                'currency_id',
+                'quantity',
+                'item_id',
+                'price',
+                'remarks',
+                'created_at'
+            ])
+            ->each(function ($item) {
+                $item->action_type = 'جنس ضایع';
+                $item->currency = Currency::whereId($item->currency_id)->first()->symbol;
+                $item->unit = $item->item->unit;
+            });
+
+        $logs4 = ItemProcessing::with('unit')
+            ->whereItemId($payload->item)
+            ->whereBetween(DB::raw('DATE(created_at)'), [$payload->start_date, $payload->end_date])
+            ->get([
+                'id',
+                'item_id',
+                'process_id as bill_no',
+                'unit_id',
+                'average_price as price',
+                'processed_quantity as quantity',
+                'created_at'
+            ])
+            ->each(function ($item) {
+                $item->currency = Currency::getDefault()->first()->symbol;
+                $item->action_type = 'جنس پروسس';
+            });
+
+        // and merge from Process output items 
+        $logs5 = ItemProcessingItems::with('unit')
+            ->whereItemId($payload->item)
+            ->whereBetween(DB::raw('DATE(created_at)'), [$payload->start_date, $payload->end_date])
+            ->get([
+                'id',
+                'unit_id',
+                'item_id',
+                'price',
+                'item_processing_id',
+                'quantity',
+                'created_at'
+            ])
+            ->each(function ($item) {
+                $item->bill_no = ItemProcessing::whereId($item->item_processing_id)->first()->process_id;
+                $item->currency = Currency::getDefault()->first()->symbol;
+                $item->action_type = 'د پروسس لاسته راغلي';
+            });
+
+        $logs6 = ItemProduction::with('product')
+            ->whereProductId($payload->item)
+            ->whereBetween(DB::raw('DATE(created_at)'), [$payload->start_date, $payload->end_date])
+            ->get([
+                'id',
+                'pe_price as price',
+                'product_quantity as quantity',
+                'batch_no as bill_no',
+                'product_id',
+                'created_at'
+            ])
+            ->each(function ($item) {
+                $item->action_type = 'جنس تولید';
+                $item->currency = Currency::getDefault()->first()->symbol;
+                $item->unit = $item->product->unit;
+            });
+
+        $logs7 = ItemProductionIngredient::with('unit')
+            ->whereItemId($payload->item)
+            ->whereBetween(DB::raw('DATE(created_at)'), [$payload->start_date, $payload->end_date])
+            ->get([
+                'id',
+                'unit_id',
+                'quantity',
+                'price',
+                'production_id',
+                'created_at'
+            ])
+            ->each(function ($item) {
+                $item->currency = Currency::getDefault()->first()->symbol;
+                $item->bill_no = ItemProduction::whereId($item->production_id)->first()->batch_no;
+                $item->action_type = 'د تولید ترکیبي جنس ';
+            });
+
+        return response()->json(
+            $logs->merge($logs2)
+                ->merge($logs3)
+                ->merge($logs4)
+                ->merge($logs5)
+                ->merge($logs6)
+                ->merge($logs7)
+            ,
+            200
+        );
+    }
+
+    public static function get_purchase_orders(object $payload): JsonResource
+    {
+        return new GlobalModelResource(
+            PurchaseOrders::with(['item', 'supplier', 'unit', 'stock'])->orderByDesc('id')->get()
+        );
+    }
 }

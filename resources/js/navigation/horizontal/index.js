@@ -51,26 +51,32 @@ export default [
         icon: { icon: 'tabler-atom-2' },
       },
       {
+        title: 'اجناس صادرول',
+        to: 'item-shipping',
+        icon: { icon: 'tabler-3d-cube-sphere' },
+      },
+      {
         title: 'داخلي فروش',
         to: 'item-internal-sale',
         icon: { icon: 'tabler-3d-cube-sphere' },
       },
+      {
+        title: 'خریداري  ارډر',
+        to: 'purchase-order',
+        icon: { icon: 'tabler-chart-pie-2' },
+      },
+      {
+        title: 'جنس واپسي',
+        to: 'item-refund',
+        icon: { icon: 'tabler-chart-pie-2' },
+      },
 
-      // {
-      //   title: 'خریداري تمام شد',
-      //   to: 'purchase-finalization',
-      //   icon: { icon: 'tabler-chart-pie-2' },
-      // },
       // {
       //   title: 'اجناس پکیجینګ',
       //   to: 'item-packaging',
       //   icon: { icon: 'tabler-3d-cube-sphere' },
       // },
-      {
-        title: 'اجناس صادرول',
-        to: 'item-shipping',
-        icon: { icon: 'tabler-3d-cube-sphere' },
-      },
+      
     
     ],
   },
@@ -178,8 +184,24 @@ export default [
         to: 'user-logs',
       },
       {
-        title: 'د اجناسو تولبد راپور',
+        title: 'د اجناسو تولید راپور',
         to: 'item-production-report',
+      },
+      {
+        title: 'د اجناسو تفصیلي راپور',
+        to: 'item-details-report',
+      },
+      {
+        title: 'د اجناسو مفصل راپور',
+        to: 'item-balance-sheet',
+      },
+      {
+        title: 'د اجناسو پروسس راپور',
+        to: 'item-process-report',
+      },
+      {
+        title: 'بیلانس شیټ',
+        to: 'balance-sheet-report',
       },
     ],
   },

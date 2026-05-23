@@ -151,6 +151,36 @@
               {{ item.raw.debit || '' }} {{ item.raw.currency.symbol }}
             </VChip>
           </template>
+
+          <template #item.remarks="{ item }">
+            <span
+              v-if="!item.raw.is_remarks_edit"
+              @click="item.raw.is_remarks_edit = true"
+            > {{ item.raw.remarks }} </span>
+            <VMenu
+              v-model="item.raw.is_remarks_edit"
+              :close-on-content-click="false"
+              location-strategy="connected"
+              location="middle"
+            />
+            <VTextField
+              v-if="item.raw.is_remarks_edit"
+              v-model="item.raw.remarks"
+              autofocus
+              style="width: 400px;"
+              @keyup.enter="editLedger(item.raw.remarks,'remarks',item.raw)"
+            >
+              <template #append>
+                <IconBtn
+                  :loading="item.raw.eloading"
+                  @click="editLedger(item.raw.remarks,'remarks',item.raw)"
+                >
+                  <VIcon icon="tabler-device-floppy" />
+                </IconBtn>
+              </template>
+            </VTextField>
+          </template>
+
           <template #item.balance="{ item }">
             <span style="font-family: monospace !important;">  {{ item.raw.balance }} {{ ReportModels.currency.symbol }}</span>
           </template>
@@ -269,6 +299,27 @@ const resolveTransactionType = {
   'JOURNAL-PAYMENT-FROM-SHAREHOLDER-TO-BANK': 'د شریک څخه بانک / صرافي ته رسید',
   'JOURNAL-PAYMENT-FROM-EMPLOYEE-TO-BANK': 'د کارمند څخه بانک / صرافي ته رسید',
   'JOURNAL-PAYMENT-FROM-CONSIGNEE-TO-BANK': 'د پارتي څخه بانک / صرافي ته رسید',
+}
+
+
+const editLedger = (value, field, raw) =>{
+  const Config = { 
+    _class: 'FianancialActions',
+    _method_name: 'edit_ledger_fields',
+    model: 'JournalEntry',
+    id: raw.id,
+    value,
+    field,
+  }
+
+  raw.eloading = true
+
+  axiosIns.post('/general/actions', Config)
+    .then(Response=>{
+      raw.is_remarks_edit = false
+      onSearchFn()
+    })
+    .finally(()=> raw.eloading = false)
 }
 
 const ReportModels = reactive({

@@ -4,6 +4,8 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class ItemProcessing extends Model
 {
@@ -22,5 +24,35 @@ class ItemProcessing extends Model
         $this->created_user_id = auth()->user()->id;
 
         return $this;
+    }
+
+    public function item(): BelongsTo
+    {
+        return $this->belongsTo(Item::class)->select(['id', 'name']);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_user_id')->select(['id', 'name']);
+    }
+
+    public function unit(): BelongsTo
+    {
+        return $this->belongsTo(Unit::class)->select(['id', 'name']);
+    }
+
+    public function stock(): BelongsTo
+    {
+        return $this->belongsTo(Stock::class)->select(['id', 'name']);
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(ItemProcessingItems::class)->with(['item', 'unit']);
+    }
+
+    public function expenses(): HasMany
+    {
+        return $this->hasMany(ItemProcessingExpenses::class)->with(['expense', 'currency']);
     }
 }

@@ -1,1 +1,11 @@
 // Write your overrides
+.custom-input 
+{
+  padding: 5px 5px;
+  border: 2px solid rgb(115 103 240 / 71%);
+  border-radius: 5px;
+}
+.custom-input[disabled]{
+  border: 2px solid transparent;
+
+}

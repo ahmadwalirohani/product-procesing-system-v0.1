@@ -26,7 +26,7 @@ class CreateJournalEntryRequest extends FormRequest
             'debit_type' => 'required|array',
             'credit_account' => 'required|array',
             'debit_account' => 'required|array',
-            'amount' => 'required|min:1|numeric',
+            'amount' => 'required|numeric',
             'exchange_rate' => 'numeric',
             'exchanged_amount' => 'numeric'
         ];

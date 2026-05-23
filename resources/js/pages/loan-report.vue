@@ -35,9 +35,27 @@
           <VCol cols="2">
             <AppTextField
               readonly
-              :model-value="Number(ReportData?.reduce((p,c)=> p + ( c.balancies.length? (c.balancies[0].balance < 0 ? c.balancies[0].balance * -1: c.balancies[0].balance ): 0 ) ,0)).toFixed(2)"
+              :model-value="Number(ReportData?.reduce((p,c)=> p + ( c.balancies.length? +(c.balancies[0].balance < 0 ? c.balancies[0].balance * -1 : c.balancies[0].balance ) : 0 ) ,0)).toFixed(2)"
               :prefix="ReportModels.currency?.symbol"
             />
+          </VCol>
+
+          <VCol cols="2">
+            <VTextField
+              v-model="ReportModels.filter"
+              append-icon="mdi-magnify"
+              label="Search"
+              single-line
+              hide-details
+            />
+          </VCol>
+          <VCol>
+            <VBtn
+              color="secondary"
+              @click="PrintReportFn"
+            >
+              <VIcon icon="tabler-printer" />
+            </VBtn>
           </VCol>
         </VRow>
       </VCardText>
@@ -52,18 +70,21 @@
               <th>No.</th>
               <th>ډول</th>
               <th>نوم / کود</th>
+              <th>ادرس</th>
+
               <th>مبلغ</th>
             </tr>
           </thead>
           <tbody>
             <template
-              v-for="(account,index) in ReportData"
+              v-for="(account,index) in ReportData?.filter(a => (ReportModels.filter ? a.type.toLowerCase().indexOf(ReportModels.filter?.toLowerCase()) > -1 || a.address.toLowerCase().indexOf(ReportModels.filter?.toLowerCase()) > -1 : true) )"
               :key="index"
             >
               <tr v-if="account.balancies.length">
                 <td>{{ index+1 }}</td>
                 <td><VChip>{{ account.type }}</VChip></td>
                 <td>{{ account.name }} {{ account.code }}</td>
+                <td>{{ account.address }}</td>
                 <td>
                   <VChip
                     :color="ReportModels.type == 'on_loan'?'primary':'success'"
@@ -83,15 +104,18 @@
 
 <script setup>
 import axiosIns from '@/plugins/axios'
+import print from '@/plugins/print'
 import { onBeforeMount, reactive } from 'vue'
 
 const ReportModels = reactive({
   currency: null,
+  filter: '',
   type: 'off_loan',
+
 })
 
 const Currencies = ref(undefined)
-const ReportData = ref(undefined)
+const ReportData = ref([])
 
 const ToggleType = type => {
   ReportModels.type = type
@@ -127,5 +151,52 @@ const LoadData = (currency = null) =>{
     .then(Response=>{
       ReportData.value = Response.data.data
     })
+}
+
+const PrintReportFn = () => {
+  print('/print/report_printout', {
+    title: 'پوروړو لیست',
+    header: function(){
+      let Rows = '<tr>'
+
+      Rows += '<th>#</th>'
+      Rows += '<th>نوم</th>'
+      Rows += '<th>مبایل شمیره</th>'
+      Rows += '<th>ادرس</th>'
+      Rows += '<th>پاته مبلغ</th>'
+      Rows += '<th>ده اجرأ مبلغ</th>'
+      Rows += '<th>پارچه شمیره</th>'
+      Rows += '<th>اجرأ</th>'
+
+      return Rows +'</tr>'
+    },
+    data: function(){
+      let Rows = ''
+      ReportData.value.forEach((account, i)=>{
+        if(account.balancies.length){
+          Rows += '<tr>'
+          Rows+=`<td> ${ i+1 } </td>`
+          Rows+=`<td> ${ account.name } ${ account.code }  </td>`
+          Rows+=`<td>${ account.phone }</td>`
+          Rows+=`<td>${ account.address }</td>`
+          Rows+=`<td> ${ Number(account.balancies[0]?.balance || 0 ).toFixed(2)  } ${ ReportModels.currency.symbol } </td>`
+          Rows+=`<td></td>`
+          Rows+=`<td></td>`
+          Rows+=`<td></td>`
+          Rows += '</tr>'
+        }
+      })
+      
+      return Rows
+    },
+    info: function(){
+      let RawHtml = ''
+      RawHtml += `<div><li><span class="i-title">تاریخ</span> :-<span class="i-value" > ${ new Date().toLocaleString() } </span></li><li><span class="i-title">بانک / صرافي</span> :-<span class="i-value" > </span></li></div>`
+      RawHtml += `<div><li><span class="i-title">جمله مبلغ</span> :-<span class="i-value" > ${ ReportData.value.reduce((p, c) => p + Number(c.balancies[0]?.balance || 0), 0) }  ${ ReportModels.currency.symbol } </span></li><li><span class="i-title">نوم</span> :-<span class="i-value" > </span></li></div>`
+      RawHtml += `<div><li><span class="i-title">تصویب کوونکی</span> :-<span class="i-value" > </span></li><li><span class="i-title">لاسلیک</span> :-<span class="i-value" > </span></li></div>`
+
+      return RawHtml
+    },
+  })
 }
 </script>

@@ -17,12 +17,14 @@ return new class extends Migration {
             $table->boolean('is_external')->default(1);
             $table->foreignId('currency_id')->constrained('currencies')->cascadeOnDelete();
             $table->bigInteger('bill_no')->default(1)->unique();
-            $table->double('discount_amount')->default(0);
-            $table->double('total_amount')->default(0);
+            $table->decimal('discount_amount', 20, 2)->default(0);
+            $table->decimal('paid_amount', 20, 2)->default(0);
+            $table->decimal('remaining_amount', 20, 2)->default(0);
+            $table->decimal('total_amount', 20, 2)->default(0);
             $table->text('remarks')->nullable();
             $table->foreignId('created_user_id')->constrained('users')->cascadeOnDelete();
-            $table->double('profit_amount')->default(0);
-            $table->double('total_expense')->default(0);
+            $table->decimal('profit_amount', 20, 2)->default(0);
+            $table->decimal('total_expense', 20, 2)->default(0);
             $table->timestamps();
         });
     }

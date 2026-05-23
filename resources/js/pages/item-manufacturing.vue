@@ -530,7 +530,6 @@ const AddExpenseFn = () => {
   })
 
   ExpenseModel.ClearModel()
-  CalcPePrice()
 }
 
 const AddItemToIngredientsFn = () => {

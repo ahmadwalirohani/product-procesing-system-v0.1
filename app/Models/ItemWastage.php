@@ -12,7 +12,7 @@ class ItemWastage extends Model
 
     public function item(): BelongsTo
     {
-        return $this->belongsTo(Item::class);
+        return $this->belongsTo(Item::class)->with('unit');
     }
 
     public function stock(): BelongsTo

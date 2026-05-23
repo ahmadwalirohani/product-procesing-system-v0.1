@@ -156,20 +156,26 @@
       >
         <!-- Status  -->
         <template #item.status="{ item }">
-          <VChip
-            :color="resolveUserStatusVariant(item.raw.status).color"
-            size="small"
-            label
-            class="text-capitalize"
-          >
-            {{ resolveUserStatusVariant(item.raw.status).value }}
-          </VChip>
-          <VIcon
-            v-if="item.raw.is_default"
-            icon="tabler-check"
-            color="green"
-            class="mr-5"
-          />
+          <div style="display: flex;">
+            <div>
+              <VChip
+                :color="resolveUserStatusVariant(item.raw.status).color"
+                size="small"
+                label
+                class="text-capitalize"
+              >
+                {{ resolveUserStatusVariant(item.raw.status).value }}
+              </VChip>
+            </div>
+            <div title="Stock is selected as a default">
+              <VIcon
+                v-if="item.raw.is_default"
+                icon="tabler-check"
+                color="green"
+                class="mr-5"
+              />
+            </div>
+          </div>
         </template> 
 
         <!-- Actions  -->
@@ -208,7 +214,7 @@
     </VCard>
     <VDialog
       v-model="isInventoryDialog"
-      max-width="950"
+      max-width="1050"
       height="600"
     >
       <!-- Dialog close btn -->
@@ -245,7 +251,13 @@
                   کود
                 </th>
                 <th class="text-center">
-                  نرخ
+                  تمام نرخ
+                </th>
+                <th class="text-center">
+                  فروش نرخ
+                </th>
+                <th class="text-center">
+                  ارډر تعداد
                 </th>
                 <th class="text-center">
                   موجودي
@@ -264,9 +276,97 @@
                 <td>{{ i.item_id }}</td>
                 <td>{{ i.item.name }}</td>
                 <td>{{ i.item.category.name }}</td>
-                <td>{{ i.item.code }}</td>
-                <td><code>{{ (i.total_amount / i.quantity).toFixed(2) }} {{ i.symbol }}</code></td>
-                <td> <code>{{ i.quantity }}</code> {{ i.item.unit.name }}</td>
+                <td>
+                  <VChip v-if="i.batch_no">
+                    {{ i.batch_no }}-#
+                  </VChip>
+                </td>
+                <td @click="i.menu2 = true">
+                  <VMenu
+                    v-model="i.menu2"
+                    :close-on-content-click="false"
+                    location-strategy="connected"
+                    location="middle"
+                  />
+                  <VTextField
+                    v-if="i.menu2"
+                    v-model="i.price"
+                    type="number"
+                    step="0.0l"
+                    autofocus
+                    style="width: 200px;"
+                    @keyup.enter="UpdateItemPrice(i)"
+                  >
+                    <template #append>
+                      <IconBtn
+                        :loading="i.loading"
+                        @click="UpdateItemPrice(i)"
+                      >
+                        <VIcon icon="tabler-device-floppy" />
+                      </IconBtn>
+                    </template>
+                  </VTextField>
+                  <code v-if="!i.menu2">{{ (i.total_amount / i.quantity).toFixed(2) }} {{ i.symbol }}</code>
+                </td>
+                <td @click="i.menu = true">
+                  <VMenu
+                    v-model="i.menu"
+                    :close-on-content-click="false"
+                    location-strategy="connected"
+                    location="middle"
+                  />
+                  <VTextField
+                    v-if="i.menu"
+                    v-model="i.final_price"
+                    type="number"
+                    step="0.0l"
+                    autofocus
+                    style="width: 200px;"
+                    @keyup.enter="UpdateItemPrice(i)"
+                  >
+                    <template #append>
+                      <IconBtn
+                        :loading="i.loading"
+                        @click="UpdateItemPrice(i)"
+                      >
+                        <VIcon icon="tabler-device-floppy" />
+                      </IconBtn>
+                    </template>
+                  </VTextField>
+                  <code v-if="!i.menu"> {{ Number(i.final_price).toFixed(2) }} {{ i.symbol }}</code>
+                </td>
+                <td>
+                  <VChip color="danger">
+                    <code>{{ i.pending_quantity }}</code> {{ i.item.unit.name }}
+                  </VChip>
+                </td>
+                <td @click="i.menu1 = true">
+                  <VMenu
+                    v-model="i.menu1"
+                    :close-on-content-click="false"
+                    location-strategy="connected"
+                    location="middle"
+                  />
+                  <VTextField
+                    v-if="i.menu1"
+                    v-model="i.quantity"
+                    type="number"
+                    step="0.0l"
+                    autofocus
+                    style="width: 200px;"
+                    @keyup.enter="UpdateItemQty(i)"
+                  >
+                    <template #append>
+                      <IconBtn
+                        :loading="i.loading"
+                        @click="UpdateItemQty(i)"
+                      >
+                        <VIcon icon="tabler-device-floppy" />
+                      </IconBtn>
+                    </template>
+                  </VTextField>
+                  <span v-if="!i.menu1"><code>{{ i.quantity }}</code> {{ i.item.unit.name }}</span>
+                </td>
                 <td><code>{{ Number( i.total_amount ).toFixed(3) }} {{ i.symbol }}</code></td>
               </tr>
             </tbody>
@@ -282,7 +382,6 @@
 <script setup>
 import { requiredValidator } from '@/@core/utils/validators'
 import axiosIns from '@/plugins/axios'
-import { onBeforeMount, reactive, ref } from 'vue'
 import { VDataTable } from 'vuetify/labs/VDataTable'
 
 const isDialogVisible = ref(false)
@@ -341,6 +440,37 @@ const LoadStockInventoryFn = stock => {
       stock.loading = false
       ReportModels.type = stock.type
       isInventoryDialog.value = true
+      StockInventory.value = res.data.data
+    })
+}
+
+const UpdateItemPrice = item => {
+  item.loading = true
+  axiosIns.post(`/general/actions`, Object.assign({}, {
+    _class: 'StockActions',
+    _method_name: 'update_item_price',
+  }, {
+    item: item,
+  }))
+    .then(res=>{
+      item.loading = false
+      item.menu= true
+      StockInventory.value = res.data.data
+    })
+}
+
+
+const UpdateItemQty = item => {
+  item.loading = true
+  axiosIns.post(`/general/actions`, Object.assign({}, {
+    _class: 'StockActions',
+    _method_name: 'update_item_inventory_qty',
+  }, {
+    item: item,
+  }))
+    .then(res=>{
+      item.loading = false
+      item.menu1 = true
       StockInventory.value = res.data.data
     })
 }

@@ -2,53 +2,99 @@
 namespace App\Actions;
 
 use App\Events\OnUserAction;
+use App\Events\UniversalTransactionEvent;
 use App\Http\Requests\CreateExportRequest;
 use App\Http\Requests\CreateItemRequest;
 use App\Http\Requests\CreateLotRequest;
 use App\Http\Requests\CreateProcessRequest;
 use App\Http\Requests\CreatePurchaseRequest;
 use App\Http\Requests\CreateStockRequest;
-use App\Http\Resources\GlobalModelResource;
-use App\Models\ContainerPartition;
 use App\Models\Currency;
+use App\Models\Inventory;
 use App\Models\Item;
+use App\Models\ItemBalanceSheet;
 use App\Models\ItemCategory;
 use App\Models\ItemExpense;
 use App\Models\ItemExport;
 use App\Models\ItemExportDetails;
 use App\Models\ItemExportExpenses;
 use App\Models\ItemIngredient;
-use App\Models\ItemPackage;
-use App\Models\ItemPackageDetails;
+
 use App\Models\ItemProcessing;
+use App\Models\ItemProcessingExpenses;
 use App\Models\ItemProcessingItems;
 use App\Models\ItemProduction;
 use App\Models\ItemProductionExpense;
 use App\Models\ItemProductionIngredient;
 use App\Models\ItemUnitMeasurement;
 use App\Models\ItemWastage;
-use App\Models\PickInventory;
 use App\Models\Purchase;
-use App\Models\PurchaseContainerDetials;
-use App\Models\PurchaseContainerExpense;
 use App\Models\PurchaseDetails;
+use App\Models\PurchaseOrders;
+use App\Models\ReturnedSaleItems;
 use App\Models\Sale;
 use App\Models\SaleDetails;
 use App\Models\Stock;
 use App\Models\SystemInfo;
+use App\Reports\SettingReports;
 use App\Reports\StockReports;
 use App\Traits\HasBalance;
 use App\Traits\HasInventory;
 use App\Traits\HasLedger;
-use ArrayObject;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\DB;
 
 class StockActions
 {
     use HasInventory, HasBalance, HasLedger;
+
+    private static function exchange_currency($currency, $amount)
+    {
+        $exchanged = $amount;
+        $default_currency = Currency::getDefault()->first()->id;
+
+        if ($currency == $default_currency) {
+            return $exchanged;
+        }
+
+        $rates = SettingReports::get_currency_rates();
+
+        foreach ($rates as $rate) {
+            if ($rate->currency_id == $currency) {
+                $exchanged = (($rate->amount / $rate->rate) / (1 / 1)) * (float) $amount;
+                return $exchanged;
+            }
+        }
+
+        return $exchanged;
+    }
+    public static function commit_item_transaction(object|array $payload): void
+    {
+        $is_record = ItemBalanceSheet::whereItemId($payload->item_id)->whereDate('date', date('Y-m-d', strtotime('today')))->first();
+
+        if ($is_record) {
+            $item = ItemBalanceSheet::find($is_record->id);
+            $item->updateRecord($item, $payload)->save();
+        } else
+            ItemBalanceSheet::create((array) $payload);
+    }
+
+    public static function discharge_purchase_bills(Request $request): JsonResponse
+    {
+
+        for ($i = 0; $i < count($request->bills); $i++) {
+            $purchase = Purchase::find($request->bills[$i]);
+            $purchase->paid_amount = $purchase->total_amount;
+            $purchase->remaining_amount = 0;
+            $purchase->save();
+
+        }
+
+        return response()->json([true], 200);
+    }
+
     public static function store_item(CreateItemRequest $createItemRequest)
     {
         DB::beginTransaction();
@@ -61,42 +107,50 @@ class StockActions
         $item->is_product = false;
         $item->is_packaging = false;
         $item->is_semi_raw = false;
+        $item->is_on_batch_no = $createItemRequest->is_on_batch_no;
         $item['is_' . $createItemRequest->category] = true;
         $item->created_user_id = auth()->id();
         $item->save();
 
-        // $item_id = DB::table('items')->max('id');
-
-        // foreach (Stock::when($createItemRequest->is_raw_item == 'raw-item', function ($query) {
-        //     return $query->whereIn('type', ['raw-item', 'extra-item']);
-        // })->when($createItemRequest->is_raw_item != 'raw-item', function ($query) {
-        //     return $query->where('type', 'processed-item');
-        // })->get() as $stock) {
-        //     self::create_inventory(
-        //         $stock->id,
-        //         $item_id,
-        //     );
-        // }
-
-        if ($createItemRequest->stock) {
-            self::create_inventory(
+        if (!$createItemRequest->is_update && $createItemRequest->stock && $createItemRequest->quantity) {
+            $inventory = self::create_inventory(
                 $createItemRequest->stock,
                 $item->id,
                 floatval($createItemRequest->quantity),
                 $createItemRequest->float('price'),
-                0
+                0,
+                $createItemRequest->batch_no
             );
+
+            self::commit_item_transaction((object) [
+                'item_id' => $item->id,
+                'currency_id' => Currency::where('is_default', 1)->first()->id,
+                'pu_amount' => $inventory->total_amount,
+                'pu_quantity' => $createItemRequest->quantity,
+                'date' => date('Y-m-d', strtotime('today'))
+            ]);
+
+            UniversalTransactionEvent::dispatch((object) [
+                'total_amount' => $inventory->total_amount,
+                'discount_amount' => 0,
+                'discount' => 0,
+                'discount_type' => (bool) false,
+                'refund' => 0,
+                'profit' => 0,
+                'department' => 'ITEM-OLD-STOCK',
+                'type' => 'expense',
+                'currency' => Currency::where('is_default', 1)->first()->id
+            ]);
         }
 
         DB::commit();
-        OnUserAction::dispatch(
-            auth()->id(),
-            'ITEM-' . ($createItemRequest->is_update ? 'UPDATED' : 'CREATED'),
-            $createItemRequest->name
-        );
+        // OnUserAction::dispatch(
+        //     auth()->id(),
+        //     'ITEM-' . ($createItemRequest->is_update ? 'UPDATED' : 'CREATED'),
+        //     $createItemRequest->name
+        // );
         return StockReports::get_item_resource();
     }
-
     public static function store_item_category(Request $request)
     {
 
@@ -214,12 +268,12 @@ class StockActions
     public static function store_new_purchase(CreatePurchaseRequest $request)
     {
         DB::beginTransaction();
-        $system_info = SystemInfo::find(1);
         $purchase = new Purchase();
         $purchase->currency_id = $request->currency;
         $purchase->supplier_id = $request->supplier['id'];
         $purchase->remarks = $request->remarks;
         $purchase->total_amount = $request->total_amount;
+        $purchase->expense_amount = $request->expense_amount;
         $purchase->remaining_amount = $request->total_amount;
         $purchase->created_user_id = auth()->id();
         $purchase->bill_no = $request->bill_no;
@@ -241,22 +295,28 @@ class StockActions
 
             $units = collect($item['item']['units']);
             $cunit = $units->where('unit_id', $item['unit']['id'])->first();
+            $total_quantity += $item['quantity'];
             $quantity = ($item['item']['unit_id'] == $item['unit']['id']
                 ? $item['quantity']
                 : ($item['quantity'] / $cunit['quantity']) * $cunit['equivalent']
             );
-            $total_quantity += $quantity;
-            $price = self::exchange_amount_to_currency(
-                $request->currency,
-                floatval($item['price'])
-            );
+            $price = ($item['item']['unit_id'] == $item['unit']['id']
+                ? self::exchange_amount_to_currency(
+                    $request->currency,
+                    floatval($item['price'])
+                )
+                : (self::exchange_amount_to_currency(
+                    $request->currency,
+                    floatval($item['price'])
+                ) / $cunit['quantity']) * $cunit['equivalent']
+            ) + (($request->expense_amount / count($request->Details)) / $item['quantity']);
             if (
                 self::is_in_stock_exist(
                     $item['stock']['id'],
                     $item['item']['id'],
                 )
             ) {
-                self::update_item_inventory(
+                $inventory = self::update_item_inventory(
                     $item['stock']['id'],
                     $item['item']['id'],
                     $quantity,
@@ -265,13 +325,258 @@ class StockActions
                     false
                 );
             } else {
-                self::create_inventory(
+                $inventory = self::create_inventory(
                     $item['stock']['id'],
                     $item['item']['id'],
                     $quantity,
                     $price,
                 );
             }
+
+            self::commit_item_transaction((object) [
+                'item_id' => $item['item']['id'],
+                'currency_id' => Currency::where('is_default', 1)->first()->id,
+                'pu_amount' => ($quantity * $price),
+                'pu_quantity' => $quantity,
+                'date' => date('Y-m-d', strtotime('today'))
+            ]);
+
+        }
+
+        $balance = self::update_account_balance(
+            new AccountsActions::$modelNameResolver['SupplierAccount'](),
+            $request->currency,
+            $request->supplier['id'],
+            $request->total_amount,
+            'supplier_id',
+            false
+        );
+
+        self::create_new_statement(
+            new AccountsActions::$modelNameResolver['SupplierLedger'](),
+            $request->supplier['id'],
+            'supplier_id',
+            $request->currency,
+            null,
+            'ITEM-PURCHASE',
+            $balance,
+            0,
+            $request->total_amount,
+            $request->remarks,
+            false,
+            $request->bill_no,
+            (object) [
+                'key' => 'created_at',
+                'value' => Carbon::createFromFormat('Y-m-d', $request->date)->toDateTime()
+            ]
+        );
+
+
+        if ($request->CommissionerPartition['commissioner']) {
+            $balance = self::update_account_balance(
+                new AccountsActions::$modelNameResolver['CommissionerAccount'](),
+                $request->currency,
+                $request->CommissionerPartition['commissioner'],
+                $request->CommissionerPartition['is_on_quantity'] == 'true' ? floatval($request->CommissionerPartition['amount']) * $total_quantity : $request->CommissionerPartition['amount'],
+                'commissioner_id',
+                false
+            );
+            self::create_new_statement(
+                new AccountsActions::$modelNameResolver['CommissionerLedger'](),
+                $request->CommissionerPartition['commissioner'],
+                'commissioner_id',
+                $request->currency,
+                null,
+                'ITEM-PURCHASE-COMMISSION',
+                $balance,
+                0,
+                $request->CommissionerPartition['is_on_quantity'] == 'true' ? floatval($request->CommissionerPartition['amount']) * $total_quantity : $request->CommissionerPartition['amount'],
+                'د ( ' . $request->bill_no . ' ) بیل نمبر پر اساس ( ' . ($request->CommissionerPartition['is_on_quantity'] == 'true' ? floatval($request->CommissionerPartition['amount']) * $total_quantity : $request->CommissionerPartition['amount']) . ' )  بردګي ',
+                false,
+                null,
+                (object) [
+                    'key' => 'created_at',
+                    'value' => Carbon::createFromFormat('Y-m-d', $request->date)->toDateTime()
+                ]
+            );
+        }
+
+        UniversalTransactionEvent::dispatch((object) [
+            'total_amount' => $request->total_amount,
+            'discount_amount' => 0,
+            'discount' => 0,
+            'discount_type' => (bool) false,
+            'refund' => 0,
+            'profit' => 0,
+            'expense' => ($request->CommissionerPartition['is_on_quantity'] == 'true' ? floatval($request->CommissionerPartition['amount']) * $total_quantity : $request->CommissionerPartition['amount']) + $request->expense_amount,
+            'department' => 'ITEM-PURCHASE',
+            'type' => 'expense',
+            'currency' => $request->currency
+        ]);
+
+        DB::commit();
+        // OnUserAction::dispatch(
+        //     auth()->id(),
+        //     'ITEM-PURCHASE-CREATED',
+        //     'bill No = ' . $request->bill_no
+        // );
+        return $purchase_id;
+
+    }
+    public static function hold_purchase(CreatePurchaseRequest $request)
+    {
+        DB::beginTransaction();
+        $system_info = SystemInfo::find(1);
+        $purchase = new Purchase();
+        $purchase->currency_id = $request->currency;
+        $purchase->supplier_id = $request->supplier['id'];
+        $purchase->remarks = $request->remarks;
+        $purchase->total_amount = $request->total_amount;
+        $purchase->expense_amount = $request->expense_amount;
+        $purchase->remaining_amount = $request->total_amount;
+        $purchase->created_user_id = auth()->id();
+        $purchase->is_added_to_stock = $request->is_added_to_stock;
+        $purchase->bill_no = $request->bill_no;
+        $purchase->is_holded = true;
+        $purchase->created_at = Carbon::createFromFormat('Y-m-d', $request->date)->toDateTime();
+        $purchase->save();
+        $total_quantity = 0;
+        $purchase_id = DB::table('purchases')->latest('id')->first()->id;
+        foreach ($request->Details as $item) {
+
+            $details = new PurchaseDetails();
+            $details->item_id = $item['item']['id'];
+            $details->unit_id = $item['unit']['id'];
+            $details->stock_id = $item['stock']['id'];
+            $details->price = floatval($item['price']);
+            $details->quantity = floatval($item['quantity']);
+            $details->remarks = $item['remarks'];
+            $details->purchase_id = $purchase_id;
+            $details->save();
+
+            if ($request->is_added_to_stock) {
+                $units = collect($item['item']['units']);
+                $cunit = $units->where('unit_id', $item['unit']['id'])->first();
+                $total_quantity += $item['quantity'];
+                $quantity = ($item['item']['unit_id'] == $item['unit']['id']
+                    ? $item['quantity']
+                    : ($item['quantity'] / $cunit['quantity']) * $cunit['equivalent']
+                );
+                $price = ($item['item']['unit_id'] == $item['unit']['id']
+                    ? self::exchange_amount_to_currency(
+                        $request->currency,
+                        floatval($item['price'])
+                    )
+                    : (self::exchange_amount_to_currency(
+                        $request->currency,
+                        floatval($item['price'])
+                    ) / $cunit['quantity']) * $cunit['equivalent']
+                );
+                if (
+                    self::is_in_stock_exist(
+                        $item['stock']['id'],
+                        $item['item']['id'],
+                    )
+                ) {
+                    $inventory = self::update_item_inventory(
+                        $item['stock']['id'],
+                        $item['item']['id'],
+                        $quantity,
+                        ($quantity * $price),
+                        $price,
+                        false
+                    );
+                } else {
+                    $inventory = self::create_inventory(
+                        $item['stock']['id'],
+                        $item['item']['id'],
+                        $quantity,
+                        $price,
+                    );
+                }
+
+
+            }
+
+        }
+
+        DB::commit();
+
+        // OnUserAction::dispatch(
+        //     auth()->id(),
+        //     'ITEM-PURCHASE-CREATED',
+        //     'bill No = ' . $request->bill_no
+        // );
+
+        return $purchase_id;
+
+    }
+
+    public static function un_hold_purchase(Request $request): mixed
+    {
+        DB::beginTransaction();
+
+        $system_info = SystemInfo::find(1);
+
+        $purchase = Purchase::find($request->purchase_id);
+        $purchase->is_holded = false;
+        $purchase->save();
+
+        $total_quantity = 0;
+
+        $purchase_id = $request->purchase_id;
+        foreach ($request->Details as $item) {
+
+            if (!$purchase->is_added_to_stock) {
+                $units = collect($item['item']['units']);
+                $cunit = $units->where('unit_id', $item['unit']['id'])->first();
+                $total_quantity += $item['quantity'];
+                $quantity = ($item['item']['unit_id'] == $item['unit']['id']
+                    ? $item['quantity']
+                    : ($item['quantity'] / $cunit['quantity']) * $cunit['equivalent']
+                );
+                $price = ($item['item']['unit_id'] == $item['unit']['id']
+                    ? self::exchange_amount_to_currency(
+                        $request->currency,
+                        floatval($item['price'])
+                    )
+                    : (self::exchange_amount_to_currency(
+                        $request->currency,
+                        floatval($item['price'])
+                    ) / $cunit['quantity']) * $cunit['equivalent']
+                );
+                if (
+                    self::is_in_stock_exist(
+                        $item['stock']['id'],
+                        $item['item']['id'],
+                    )
+                ) {
+                    $inventory = self::update_item_inventory(
+                        $item['stock']['id'],
+                        $item['item']['id'],
+                        $quantity,
+                        ($quantity * $price),
+                        $price,
+                        false
+                    );
+                } else {
+                    $inventory = self::create_inventory(
+                        $item['stock']['id'],
+                        $item['item']['id'],
+                        $quantity,
+                        $price,
+                    );
+                }
+            }
+
+            self::commit_item_transaction((object) [
+                'item_id' => $item['item']['id'],
+                'currency_id' => Currency::where('is_default', 1)->first()->id,
+                'pu_amount' => ($quantity * $price),
+                'pu_quantity' => $quantity,
+                'date' => date('Y-m-d', strtotime('today'))
+            ]);
+
         }
 
         $balance = self::update_account_balance(
@@ -325,20 +630,26 @@ class StockActions
             );
         }
 
+        UniversalTransactionEvent::dispatch((object) [
+            'total_amount' => $request->total_amount,
+            'discount_amount' => 0,
+            'discount' => 0,
+            'discount_type' => (bool) false,
+            'refund' => 0,
+            'profit' => 0,
+            'expense' => $request->CommissionerPartition['is_on_quantity'] == 'true' ? floatval($request->CommissionerPartition['amount']) * $total_quantity : $request->CommissionerPartition['amount'],
+            'department' => 'ITEM-PURCHASE',
+            'type' => 'expense',
+            'currency' => $request->currency
+        ]);
+
         DB::commit();
-        OnUserAction::dispatch(
-            auth()->id(),
-            'ITEM-PURCHASE-CREATED',
-            'bill No = ' . $request->bill_no
-        );
-        return $purchase_id;
 
+        return 'success';
     }
-
     public static function update_purchase(Request $request)
     {
         DB::beginTransaction();
-        $system_info = SystemInfo::find(1);
         $purchase = Purchase::find($request->purchase_id);
 
         $balance = self::update_account_balance(
@@ -349,6 +660,18 @@ class StockActions
             'supplier_id',
             false
         );
+
+        UniversalTransactionEvent::dispatch((object) [
+            'total_amount' => $request->float('total_amount') - $purchase->total_amount >= 0 ? $request->float('total_amount') - $purchase->total_amount : 0,
+            'discount_amount' => 0,
+            'discount' => 0,
+            'discount_type' => (bool) false,
+            'refund' => $purchase->total_amount - $request->float('total_amount') >= 0 ? $purchase->total_amount - $request->float('total_amount') : 0,
+            'department' => 'ITEM-PURCHASE',
+            'currency' => $request->currency,
+            'expense' => 0,
+            'type' => 'expense'
+        ]);
 
 
         self::create_new_statement(
@@ -363,13 +686,18 @@ class StockActions
             $request->total_amount - $purchase->total_amount,
             '',
             false,
-            $request->bill_no
+            $request->bill_no,
+            (object) [
+                'key' => 'created_at',
+                'value' => Carbon::createFromFormat('Y-m-d', $request->date)->toDateTime()
+            ]
         );
 
 
         $purchase->currency_id = $request->currency;
         $purchase->remarks = $request->remarks;
         $purchase->total_amount = $request->total_amount;
+        $purchase->expense_amount = $request->expense_amount;
         $purchase->remaining_amount = $request->total_amount;
         $purchase->created_user_id = auth()->id();
         $purchase->created_at = Carbon::createFromFormat('Y-m-d', $request->date)->toDateTime();
@@ -387,11 +715,30 @@ class StockActions
                 ? $item['quantity']
                 : ($item['quantity'] / $cunit['quantity']) * $cunit['equivalent']
             ));
+
+            $price = ($item['item']['unit_id'] == $item['unit']['id']
+                ? self::exchange_amount_to_currency(
+                    $request->currency,
+                    floatval($item['price'])
+                )
+                : (self::exchange_amount_to_currency(
+                    $request->currency,
+                    floatval($item['price'])
+                ) / $cunit['quantity']) * $cunit['equivalent']
+            ) + (($request->expense_amount / count($request->Details)) / $item['quantity']);
+
+            self::commit_item_transaction((object) [
+                'item_id' => $item['item']['id'],
+                'currency_id' => Currency::where('is_default', 1)->first()->id,
+                'pu_amount' => $item['is_update'] ? (($details->quantity * $details->price) - ($quantity * $price) <= 0 ? ($quantity * $price) - ($details->quantity * $details->price) : 0) : ($quantity * $price),
+                'pu_quantity' => $item['is_update'] ? ($details->quantity - $quantity <= 0 ? $quantity - $details->quantity : 0) : $quantity,
+                'pu_r_quantity' => $item['is_update'] ? ($details->quantity - $quantity >= 0 ? $details->quantity - $quantity : 0) : 0,
+                'pu_r_amount' => $item['is_update'] ? (($details->quantity * $details->price) - ($quantity * $price) >= 0 ? ($details->quantity * $details->price) - ($quantity * $price) : 0) : 0,
+                'date' => date('Y-m-d', strtotime('today'))
+            ]);
+
             $quantity = $item['is_update'] ? $quantity - $details->quantity : $quantity;
-            $price = self::exchange_amount_to_currency(
-                $request->currency,
-                floatval($item['price'])
-            );
+
 
             if (
                 self::is_in_stock_exist(
@@ -399,7 +746,7 @@ class StockActions
                     $item['item']['id'],
                 )
             ) {
-                self::update_item_inventory(
+                $inventory = self::update_item_inventory(
                     $item['stock']['id'],
                     $item['item']['id'],
                     $quantity,
@@ -408,13 +755,15 @@ class StockActions
                     false
                 );
             } else if (!$item['is_update']) {
-                self::create_inventory(
+                $inventory = self::create_inventory(
                     $item['stock']['id'],
                     $item['item']['id'],
                     $quantity,
                     $price,
                 );
             }
+
+
 
             $details->item_id = $item['item']['id'];
             $details->unit_id = $item['unit']['id'];
@@ -429,11 +778,11 @@ class StockActions
         }
 
         DB::commit();
-        OnUserAction::dispatch(
-            auth()->id(),
-            'ITEM-PURCHASE-EDITED',
-            'bill No = ' . $purchase->bill_no
-        );
+        // OnUserAction::dispatch(
+        //     auth()->id(),
+        //     'ITEM-PURCHASE-EDITED',
+        //     'bill No = ' . $purchase->bill_no
+        // );
         return $purchase->id;
     }
 
@@ -445,10 +794,11 @@ class StockActions
         if (
             self::is_in_stock_exist(
                 $request->pick_stock['id'],
-                $request->item['id']
+                $request->item['id'],
+                $request->batch_no ?? false
             )
         ) {
-            self::update_item_inventory(
+            $inventory = self::update_item_inventory(
                 $request->pick_stock['id'],
                 $request->item['id'],
                 floatval($request->product_quantity),
@@ -460,16 +810,17 @@ class StockActions
                         'key' => 'final_price',
                         'value' => ($request->float('pe_price') * $request->float('profit') / 100) + $request->float('pe_price'),
                     ]
-                ]
+                ],
+                $request->batch_no ?? false
             );
         } else {
-            self::create_inventory(
+            $inventory = self::create_inventory(
                 $request->pick_stock['id'],
                 $request->item['id'],
                 floatval($request->product_quantity),
                 $request->float('pe_price'),
                 0,
-                null,
+                $request->batch_no ?? null,
                 (object) [
                     (object) [
                         'key' => 'final_price',
@@ -479,12 +830,22 @@ class StockActions
             );
         }
 
+        self::commit_item_transaction((object) [
+            'item_id' => $request->item['id'],
+            'currency_id' => Currency::where('is_default', 1)->first()->id,
+            'prd_i_amount' => $request->product_quantity * $inventory->price,
+            'prd_i_quantity' => $request->product_quantity,
+            'prd_e_amount' => $request->total_expense,
+            'date' => date('Y-m-d', strtotime('today'))
+        ]);
+
         $production = new ItemProduction();
         $production->product_id = $request->item['id'];
         $production->stock_id = $request->pick_stock['id'];
         $production->product_quantity = $request->product_quantity;
         $production->pe_price = $request->pe_price;
         $production->profit = $request->profit;
+        $production->batch_no = $request->batch_no;
         $production->currency_id = Currency::where('is_default', 1)->first()->id;
         $production->created_user_id = auth()->id();
         $production->total_expense = $request->total_expense;
@@ -502,7 +863,9 @@ class StockActions
             $exp->save();
         }
 
-        $raw_stock = Stock::where(['type' => 'raw-item', 'is_default' => 1])->first()->id;
+        $packaging_stock = Stock::where(['type' => 'packaging-item', 'is_default' => 1])->first()->id;
+        $sem_raw_stock = Stock::where(['type' => 'semi-raw-item', 'is_default' => 1])->first()->id;
+        $product_stock = Stock::where(['type' => 'processed-item', 'is_default' => 1])->first()->id;
         foreach ($request->ingredients as $ingredient) {
             $ingredient = (object) $ingredient;
 
@@ -520,10 +883,13 @@ class StockActions
                 ? $ingredient->quantity
                 : ($ingredient->quantity / $cunit->quantity) * $cunit->equivalent
             );
-            $price = $ingredient->price;
+            $price = ($ingredient->item['unit_id'] == $ingredient->unit['id']
+                ? $ingredient->price
+                : ($ingredient->price / $cunit->quantity) * $cunit->equivalent
+            );
             if (
                 self::check_availability(
-                    $raw_stock,
+                    $ingredient->item['is_semi_raw'] == 1 ? $sem_raw_stock : ($ingredient->item['is_product'] ? $product_stock : $packaging_stock),
                     $ingredient->item['id'],
                     (float) ($ingredient->is_on_p_d ? $quantity * $request->float('product_quantity') : $quantity),
                     true
@@ -534,15 +900,25 @@ class StockActions
                 ], 412);
             } else {
 
-                self::update_item_inventory(
-                    $raw_stock,
+                $inventory = self::update_item_inventory(
+                    $ingredient->item['is_semi_raw'] == 1 ? $sem_raw_stock : ($ingredient->item['is_product'] ? $product_stock : $packaging_stock),
                     $ingredient->item['id'],
                     ($ingredient->is_on_p_d ? $quantity * $request->float('product_quantity') : $quantity),
                     0,
                     $price,
                     true
                 );
+
+                self::commit_item_transaction((object) [
+                    'item_id' => $ingredient->item['id'],
+                    'currency_id' => Currency::where('is_default', 1)->first()->id,
+                    'prd_in_amount' => ($request->product_quantity * $quantity) * $inventory->price,
+                    'prd_in_quantity' => ($request->product_quantity * $quantity),
+                    'date' => date('Y-m-d', strtotime('today'))
+                ]);
+
             }
+
         }
 
 
@@ -567,7 +943,10 @@ class StockActions
             ? $request->processed_quantity
             : ($request->processed_quantity / $cunit->processed_quantity) * $cunit->equivalent
         );
-        $price = $request->pe_price['total_amount'] / $request->pe_price['quantity'];
+        $price = ($request->item['unit_id'] == $request->unit['id']
+            ? ($request->pe_price['total_amount'] / $request->pe_price['quantity'])
+            : (($request->pe_price['total_amount'] / $request->pe_price['quantity']) / $cunit->processed_quantity) * $cunit->equivalent
+        );
         if (
             self::check_availability(
                 $request->raw_stock['id'],
@@ -580,7 +959,7 @@ class StockActions
                 'message' => 'نوموړي تعداد د خام جنس زیات دي د ګدام تر موجودي'
             ], 412);
         } else {
-            self::update_item_inventory(
+            $inventory = self::update_item_inventory(
                 $request->raw_stock['id'],
                 $request->item['id'],
                 ($quantity),
@@ -588,6 +967,10 @@ class StockActions
                 $price,
                 true
             );
+
+            $total_expense = 0;
+
+
         }
 
 
@@ -597,13 +980,38 @@ class StockActions
 
         $pid = $process->getConnection()->getPdo()->lastInsertId();
 
+        foreach ($request->expenses as $expense) {
+            $expense = (object) $expense;
+            $exp = new ItemProcessingExpenses();
+            $exp->expense_id = $expense->expense['id'];
+            $exp->currency_id = $expense->currency_id;
+            $exp->amount = $expense->amount;
+            $exp->item_processing_id = $pid;
+            $exp->save();
+
+            $total_expense += self::exchange_amount_to_currency($expense->currency_id, $expense->amount);
+        }
+
+
+
+        self::commit_item_transaction((object) [
+            'item_id' => $request->item['id'],
+            'currency_id' => Currency::where('is_default', 1)->first()->id,
+            'pr_amount' => ($quantity - $request->wastage_quantity) * $inventory->price,
+            'pr_quantity' => ($quantity - $request->wastage_quantity),
+            'wa_quantity' => $request->wastage_quantity,
+            'wa_amount' => $request->wastage_quantity * $inventory->price,
+            'pr_e_amount' => $total_expense,
+            'date' => date('Y-m-d', strtotime('today'))
+        ]);
+
         $semi_raw_stock = Stock::where(['type' => 'semi-raw-item', 'is_default' => 1])->first()->id;
 
 
         $wastage = new ItemWastage();
         $wastage->item_id = $request->item['id'];
         $wastage->stock_id = $request->raw_stock['id'];
-        $wastage->quantity = $request->processed_quantity;
+        $wastage->quantity = $request->wastage_quantity;
         $wastage->price = $price;
         $wastage->currency_id = Currency::where('is_default', 1)->first()->id;
         $wastage->remarks = ' د ' . $request->process_id . ' پروسس ضایعات';
@@ -621,7 +1029,10 @@ class StockActions
                 : ($item['quantity'] / $cunit['quantity']) * $cunit['equivalent']
             );
 
-            $price = $item['price'];
+            $price = ($item['item']['unit_id'] == $item['unit']['id']
+                ? $item['price']
+                : ($item['price'] / $cunit['quantity']) * $cunit['equivalent']
+            );
 
             if (
                 self::is_in_stock_exist(
@@ -629,7 +1040,7 @@ class StockActions
                     $item['item']['id'],
                 )
             ) {
-                self::update_item_inventory(
+                $inventoryS = self::update_item_inventory(
                     $semi_raw_stock,
                     $item['item']['id'],
                     $quantity,
@@ -638,23 +1049,22 @@ class StockActions
                     false
                 );
             } else {
-                self::create_inventory(
+                $inventoryS = self::create_inventory(
                     $semi_raw_stock,
                     $item['item']['id'],
                     $quantity,
                     $price,
                 );
             }
-        }
 
-        foreach ($request->expenses as $expense) {
-            $expense = (object) $expense;
-            $exp = new ItemProductionExpense();
-            $exp->expense_id = $expense->expense['id'];
-            $exp->currency_id = $expense->currency_id;
-            $exp->amount = $expense->amount;
-            $exp->item_processing_id = $pid;
-            $exp->save();
+            self::commit_item_transaction((object) [
+                'item_id' => $item['item']['id'],
+                'currency_id' => Currency::where('is_default', 1)->first()->id,
+                'pr_i_amount' => $quantity * $inventoryS->price,
+                'pr_i_quantity' => $quantity,
+                'date' => date('Y-m-d', strtotime('today'))
+            ]);
+
         }
 
 
@@ -663,95 +1073,6 @@ class StockActions
 
         return true;
     }
-
-    public static function store_new_external_sale(Request $request)
-    {
-        $request->validate([
-            'Lots' => 'required|array',
-            'currency' => 'required|array',
-            'bill_no' => 'required|numeric',
-            'consignee' => 'required|array',
-            'date' => 'required|date'
-        ]);
-
-        DB::beginTransaction();
-        $system_info = SystemInfo::find(1);
-
-        $sale = new Sale();
-        $sale->consignee_id = $request->consignee['id'];
-        $sale->currency_id = $request->currency['currency_id'];
-        $sale->remarks = $request->remarks;
-        $sale->created_user_id = auth()->id();
-        $sale->total_amount = $request->total_amount;
-        $sale->bill_no = $system_info->sale_no;
-        $sale->created_at = Carbon::createFromFormat('Y-m-d', $request->date)->toDateTime();
-        $sale->save();
-
-        $sale_id = DB::table('sales')->max('id');
-        foreach ($request->Lots as $lot) {
-            $details = new SaleDetails();
-            $details->item_id = $lot['item_id'];
-            $details->lot_id = $lot['lot_id'];
-            $details->item_package_id = $lot['package_id'];
-            $details->profit = $lot['profit'];
-            $details->quantity = $lot['quantity'];
-            $details->price = $lot['price'];
-            //$details->final_price = $lot->final_price;
-            $details->sale_id = $sale_id;
-            $details->save();
-
-            $package = ItemPackage::find($lot['package_id']);
-            $package->profit_amount += ((($lot['currency'][0]['amount'] / $lot['currency'][0]['rate']) / ($request->currency['amount'] / $request->currency['rate'])) * ($lot['profit'] * $lot['quantity']));
-            $package->sold_amount += ((($lot['currency'][0]['amount'] / $lot['currency'][0]['rate']) / ($request->currency['amount'] / $request->currency['rate'])) * ($lot['price'] * $lot['quantity']));
-            $package->save();
-
-            $packageLot = ItemPackageDetails::find($lot['id']);
-            $packageLot->sold_quantity += $lot['quantity'];
-            $packageLot->profit += ((($lot['currency'][0]['amount'] / $lot['currency'][0]['rate']) / ($request->currency['amount'] / $request->currency['rate'])) * ($lot['profit']));
-            $packageLot->sold_amount += ((($lot['currency'][0]['amount'] / $lot['currency'][0]['rate']) / ($request->currency['amount'] / $request->currency['rate'])) * ($lot['price'] * $lot['quantity']));
-            $packageLot->save();
-
-        }
-
-
-        $balance = self::update_account_balance(
-            new AccountsActions::$modelNameResolver['ConsigneeAccount'](),
-            $request->currency['currency_id'],
-            $request->consignee['id'],
-            $request->total_amount,
-            'consignee_id',
-            false
-        );
-
-        self::create_new_statement(
-            new AccountsActions::$modelNameResolver['ConsigneeLedger'](),
-            $request->consignee['id'],
-            'consignee_id',
-            $request->currency['currency_id'],
-            null,
-            'ITEM-EXTERNAL-SALE',
-            $balance,
-            0,
-            $request->total_amount,
-            '',
-            false,
-            $system_info->sale_no
-        );
-        ++$system_info->sale_no;
-        $system_info->save();
-
-        DB::commit();
-        OnUserAction::dispatch(
-            auth()->id(),
-            'ITEM-EXTERNAL-SALE-CREATED',
-            'Bill NO = ' . $sale->bill_no
-        );
-        return [
-            StockReports::get_container_lots_for_sale(),
-            $system_info
-        ];
-    }
-
     public static function store_new_internal_sale(Request $request)
     {
         $request->validate([
@@ -771,13 +1092,17 @@ class StockActions
         $sale->remarks = $request->remarks;
         $sale->created_user_id = auth()->id();
         $sale->total_amount = $request->total_amount;
+        $sale->remaining_amount = $request->total_amount - $request->discount_amount;
         $sale->discount_amount = $request->discount_amount;
         $sale->bill_no = $system_info->sale_no;
+        if ($request->VisitorPartition['visitor'])
+            $sale->commissioner_id = $request->VisitorPartition['visitor'];
         $sale->is_external = 0;
         $sale->created_at = Carbon::createFromFormat('Y-m-d', $request->date)->toDateTime();
         $sale->save();
 
         $total_quantity = 0;
+        $total_profit = 0;
         $sale_id = DB::table('sales')->max('id');
         foreach ($request->Items as $item) {
 
@@ -787,26 +1112,36 @@ class StockActions
             $details->unit_id = $item['unit']['id'];
             $details->quantity = $item['quantity'];
             $details->price = $item['price'];
-            $details->profit = $item['profit'] * $item['quantity'];
+            $details->profit = $item['profit'];
+            $details->discount = $item['discount'] ?? 0;
+            $details->batch_no = !empty($item['batch_item']) ? $item['batch_item']['batch_no'] : null;
+            $details->remarks = $item['remarks'];
+            $total_profit += floatval($item['profit']) - $item['discount'];
             $details->sale_id = $sale_id;
             $details->save();
 
             $item = (object) $item;
 
+            $total_quantity += $item->quantity;
+
             $units = collect($item->item['units']);
-            $cunit = $units->where('unit_id', $item->unit['id'])->first();
+            $cunit = (object) $units->where('unit_id', $item->unit['id'])->first();
             $quantity = ($item->item['unit_id'] == $item->unit['id']
                 ? $item->quantity
                 : ($item->quantity / $cunit->quantity) * $cunit->equivalent
             );
-            $total_quantity += $quantity;
-            $price = $item->price;
+            $price = ($item->item['unit_id'] == $item->unit['id']
+                ? $item->price
+                : ($item->price / $cunit->quantity) * $cunit->equivalent
+            );
+
             if (
                 self::check_availability(
                     $item->stock['id'],
                     $item->item['id'],
                     (float) $quantity,
-                    true
+                    true,
+                    ($item->batch_item && !empty($item->batch_item) ? $item->batch_item['batch_no'] : false)
                 )
             ) {
                 return response()->json([
@@ -814,14 +1149,25 @@ class StockActions
                 ], 412);
             } else {
 
-                self::update_item_inventory(
+                $inventory = self::update_item_inventory(
                     $item->stock['id'],
                     $item->item['id'],
                     $quantity,
                     0,
                     $price,
-                    true
+                    true,
+                    [],
+                    $item->batch_item && !empty($item->batch_item) ? $item->batch_item['batch_no'] : false
                 );
+
+                self::commit_item_transaction((object) [
+                    'item_id' => $item->item['id'],
+                    'currency_id' => Currency::where('is_default', 1)->first()->id,
+                    's_amount' => self::exchange_amount_to_currency($request->currency, ($quantity) * $price),
+                    's_quantity' => ($quantity),
+                    'profit_amount' => self::exchange_amount_to_currency($request->currency, $item->profit),
+                    'date' => date('Y-m-d', strtotime('today'))
+                ]);
             }
         }
 
@@ -844,9 +1190,13 @@ class StockActions
             $balance,
             $request->total_amount - $request->discount_amount,
             0,
-            '',
+            $request->remarks,
             false,
-            $system_info->sale_no
+            $system_info->sale_no,
+            (object) [
+                'key' => 'created_at',
+                'value' => Carbon::createFromFormat('Y-m-d', $request->date)->toDateTime()
+            ]
         );
         ++$system_info->sale_no;
         $system_info->save();
@@ -872,8 +1222,26 @@ class StockActions
                 $request->VisitorPartition['is_on_quantity'] == 'true' ? floatval($request->VisitorPartition['amount']) * $total_quantity : $request->VisitorPartition['amount'],
                 'د (' . $request->bill_no . ') بیل نمبر د فروش څخه ' . ($request->VisitorPartition['is_on_quantity'] == 'true' ? floatval($request->VisitorPartition['amount']) * $total_quantity : $request->VisitorPartition['amount']) . ' ' . Currency::where('id', $request->currency)->first()->name . ' د کمیشن بردګي سوي',
                 false,
+                null,
+                (object) [
+                    'key' => 'created_at',
+                    'value' => Carbon::createFromFormat('Y-m-d', $request->date)->toDateTime()
+                ]
             );
         }
+
+        UniversalTransactionEvent::dispatch((object) [
+            'total_amount' => $request->total_amount,
+            'discount_amount' => 0,
+            'discount' => $request->discount_amount,
+            'discount_type' => (bool) false,
+            'refund' => 0,
+            'profit' => $total_profit,
+            'expense' => $request->VisitorPartition['is_on_quantity'] == 'true' ? floatval($request->VisitorPartition['amount']) * $total_quantity : $request->VisitorPartition['amount'],
+            'department' => 'ITEM-SALE',
+            'type' => 'income',
+            'currency' => $request->currency
+        ]);
 
 
         DB::commit();
@@ -882,9 +1250,8 @@ class StockActions
             'ITEM-INTERNAL-SALE-CREATED',
             'Bill NO = ' . $sale->bill_no
         );
-        return $system_info;
+        return [$system_info, $sale->id];
     }
-
     public static function store_from_export_internal_sale(Request $request)
     {
         $request->validate([
@@ -910,6 +1277,8 @@ class StockActions
         $sale->discount_amount = $request->discount_amount;
         $sale->bill_no = $system_info->sale_no;
         $sale->is_external = 0;
+        if ($request->VisitorPartition['visitor'])
+            $sale->commissioner_id = $request->VisitorPartition['visitor'];
         $sale->created_at = Carbon::createFromFormat('Y-m-d', $request->date)->toDateTime();
         $sale->save();
 
@@ -919,6 +1288,8 @@ class StockActions
             ]);
 
         $total_quantity = 0;
+        $total_profit = 0;
+
         $sale_id = DB::table('sales')->max('id');
         foreach ($request->Items as $item) {
 
@@ -929,10 +1300,16 @@ class StockActions
             $details->quantity = $item['quantity'];
             $details->price = $item['price'];
             $details->profit = $item['profit'];
+            $details->remarks = $item['remarks'];
+            $details->discount = $item['discount'] ?? 0;
             $details->sale_id = $sale_id;
             $details->save();
 
+            $total_profit += floatval($item['profit']);
+
             $item = (object) $item;
+
+            $total_quantity += $item->quantity;
 
             $units = collect($item->item['units']);
             $cunit = $units->where('unit_id', $item->unit['id'])->first();
@@ -940,9 +1317,35 @@ class StockActions
                 ? $item->quantity
                 : ($item->quantity / $cunit->quantity) * $cunit->equivalent
             );
-            $total_quantity += $item['quantity'];
+
+            $price = ($item->item['unit_id'] == $item->unit['id']
+                ? $item->price
+                : ($item->price / $cunit->quantity) * $cunit->equivalent
+            );
+
+            self::commit_item_transaction((object) [
+                'item_id' => $item->item['id'],
+                'currency_id' => Currency::where('is_default', 1)->first()->id,
+                's_amount' => (self::exchange_amount_to_currency($request->currency, $quantity) * $price),
+                's_quantity' => ($quantity),
+                'profit_amount' => self::exchange_amount_to_currency($request->currency, $item->profit),
+                'date' => date('Y-m-d', strtotime('today'))
+            ]);
 
         }
+
+        UniversalTransactionEvent::dispatch((object) [
+            'total_amount' => $request->total_amount,
+            'discount_amount' => 0,
+            'discount' => $request->discount_amount,
+            'discount_type' => (bool) false,
+            'refund' => 0,
+            'profit' => $total_profit,
+            'expense' => ($request->VisitorPartition['is_on_quantity'] == 'true' ? floatval($request->VisitorPartition['amount']) * $total_quantity : $request->VisitorPartition['amount']) + $request->total_expense,
+            'department' => 'ITEM-SALE',
+            'type' => 'income',
+            'currency' => $request->currency
+        ]);
 
         $balance = self::update_account_balance(
             new AccountsActions::$modelNameResolver['CustomerAccount'](),
@@ -1003,7 +1406,6 @@ class StockActions
         );
         return $system_info;
     }
-
     public static function update_internal_sale(Request $request)
     {
         $request->validate([
@@ -1018,41 +1420,10 @@ class StockActions
         $system_info = SystemInfo::find(1);
 
         $sale = Sale::find($request->sale_id);
-        $sale->remarks = $request->remarks;
-        $sale->total_amount = $request->total_amount;
-        $sale->discount_amount = $request->discount_amount;
-        $sale->created_user_id = auth()->id();
-
-        $balance = self::update_account_balance(
-            new AccountsActions::$modelNameResolver['CustomerAccount'](),
-            $request->currency,
-            $request->customer['id'],
-            $request->total_amount - $sale->total_amount,
-            'customer_id',
-            false
-        );
-
-        self::create_new_statement(
-            new AccountsActions::$modelNameResolver['CustomerLedger'](),
-            $request->customer['id'],
-            'customer_id',
-            $request->currency,
-            null,
-            'ITEM-INTERNAL-SALE',
-            $balance,
-            $request->total_amount - $sale->total_amount,
-            0,
-            '',
-            false,
-            $request->bill_no
-        );
-
-        $sale->total_amount = $request->total_amount;
-        $sale->is_external = 0;
-        $sale->created_at = Carbon::createFromFormat('Y-m-d', $request->date)->toDateTime();
-        $sale->save();
 
         $sale_id = $request->sale_id;
+        $total_profit = 0;
+
         foreach ($request->Items as $item) {
             $item = (object) $item;
 
@@ -1065,14 +1436,31 @@ class StockActions
                 : ($item->quantity / $cunit->quantity) * $cunit->equivalent
             );
 
+            $price = ($item->item['unit_id'] == $item->unit['id']
+                ? $item->price
+                : ($item->price / $cunit->quantity) * $cunit->equivalent
+            );
+            ;
+
+            self::commit_item_transaction((object) [
+                'item_id' => $item->item['id'],
+                'currency_id' => Currency::where('is_default', 1)->first()->id,
+                's_amount' => self::exchange_amount_to_currency($request->currency, $item->is_update ? (($details->quantity * $details->price) - ($quantity * $price) <= 0 ? ($quantity * $price) - ($details->quantity * $details->price) : 0) : ($quantity * $price)),
+                's_quantity' => $item->is_update ? ($details->quantity - $quantity <= 0 ? $quantity - $details->quantity : 0) : $quantity,
+                's_r_quantity' => $item->is_update ? ($details->quantity - $quantity >= 0 ? $details->quantity - $quantity : 0) : 0,
+                's_r_amount' => self::exchange_amount_to_currency($request->currency, $item->is_update ? (($details->quantity * $details->price) - ($quantity * $price) >= 0 ? ($details->quantity * $details->price) - ($quantity * $price) : 0) : 0),
+                'profit_amount' => self::exchange_amount_to_currency($request->currency, $item->is_update ? $item->profit - $details->profit : $item->profit),
+                'date' => date('Y-m-d', strtotime('today'))
+            ]);
+
             $quantity = $quantity - ($details->quantity ?? 0);
-            $price = $item->price;
             if (
                 self::check_availability(
                     $item->stock['id'],
                     $item->item['id'],
                     (float) $quantity - ($details->quantity ?? 0),
-                    true
+                    true,
+                    $item->batch_item && !empty($item->batch_item) ? $item->batch_item['batch_no'] : false
                 )
             ) {
                 return response()->json([
@@ -1086,20 +1474,81 @@ class StockActions
                     $quantity,
                     ($quantity * $price),
                     $price,
-                    true
+                    true,
+                    [],
+                    $item->batch_item && !empty($item->batch_item) ? $item->batch_item['batch_no'] : false
                 );
+
             }
+
             $details->item_id = $item->item['id'];
             $details->stock_id = $item->stock['id'];
             $details->unit_id = $item->unit['id'];
             $details->quantity = $item->quantity;
             $details->price = $item->price;
-            $details->profit = $item->profit * $item->quantity;
+            $details->discount = $item->discount ?? 0;
+            $details->remarks = $item->remarks;
+            $details->profit = $item->profit;
+            $details->batch_no = $item->batch_item && !empty($item->batch_item) ? $item->batch_item['batch_no'] : null;
+            $total_profit += $item->profit - $item->discount;
             $details->sale_id = $sale_id;
             $details->save();
 
-
         }
+
+        UniversalTransactionEvent::dispatch((object) [
+            'total_amount' => $request->total_amount - $sale->total_amount >= 0 ? $request->total_amount - $sale->total_amount : 0,
+            'discount_amount' => 0,
+            'discount' => ($request->discount_amount * $request->total_amount / 100) - $sale->discount_amount,
+            'discount_type' => (bool) false,
+            'refund' => $sale->total_amount - $request->total_amount >= 0 ? $sale->total_amount - $request->total_amount : 0,
+            'profit' => $sale->profit_amount - $request->profit_amount,
+            'expense' => 0,
+            'department' => 'ITEM-SALE',
+            'type' => 'income',
+            'currency' => $request->currency
+        ]);
+
+
+        $balance = self::update_account_balance(
+            new AccountsActions::$modelNameResolver['CustomerAccount'](),
+            $request->currency,
+            $request->customer['id'],
+            ($request->total_amount - $sale->total_amount) - ($request->discount_amount - $sale->discount_amount),
+            'customer_id',
+            false
+        );
+
+        self::create_new_statement(
+            new AccountsActions::$modelNameResolver['CustomerLedger'](),
+            $request->customer['id'],
+            'customer_id',
+            $request->currency,
+            null,
+            'ITEM-INTERNAL-SALE',
+            $balance,
+            ($request->total_amount - $sale->total_amount) - ($request->discount_amount - $sale->discount_amount),
+            0,
+            $request->remarks,
+            false,
+            $request->bill_no,
+            (object) [
+                'key' => 'created_at',
+                'value' => Carbon::createFromFormat('Y-m-d', $request->date)->toDateTime()
+            ]
+        );
+
+        $sale->remarks = $request->remarks;
+        $sale->total_amount = $request->total_amount;
+        $sale->discount_amount = $request->discount_amount;
+        $sale->profit_amount = $request->profit_amount;
+        $sale->remaining_amount = $request->total_amount - $request->discount_amount;
+        $sale->created_user_id = auth()->id();
+        $sale->is_external = 0;
+        $sale->created_at = Carbon::createFromFormat('Y-m-d', $request->date)->toDateTime();
+        $sale->save();
+
+
 
         DB::commit();
         OnUserAction::dispatch(
@@ -1107,7 +1556,9 @@ class StockActions
             'ITEM-INTERNAL-SALE-CREATED',
             'Bill NO = ' . $sale->bill_no
         );
-        return $system_info;
+
+        return [$system_info, $sale->id];
+
     }
     public static function store_new_item_wastage(Request $request)
     {
@@ -1138,6 +1589,15 @@ class StockActions
             0,
             true
         );
+
+        self::commit_item_transaction((object) [
+            'item_id' => $request->item['id'],
+            'currency_id' => Currency::where('is_default', 1)->first()->id,
+            'wa_amount' => ($request->quantity) * $inventory->price,
+            'wa_quantity' => ($request->quantity),
+            'date' => date('Y-m-d', strtotime('today'))
+        ]);
+
         $wastage = new ItemWastage();
         $wastage->item_id = $request->item['id'];
         $wastage->stock_id = $request->stock['id'];
@@ -1148,6 +1608,20 @@ class StockActions
         $wastage->created_user_id = auth()->id();
         $wastage->save();
 
+        if ($request->is_expense) {
+            UniversalTransactionEvent::dispatch((object) [
+                'total_amount' => ($request->quantity) * $inventory->price,
+                'discount_amount' => 0,
+                'discount' => 0,
+                'discount_type' => (bool) false,
+                'refund' => 0,
+                'profit' => 0,
+                'expense' => 0,
+                'department' => 'ITEM-WASTAGES',
+                'type' => 'expense',
+                'currency' => Currency::where('is_default', 1)->first()->id
+            ]);
+        }
 
         DB::commit();
         OnUserAction::dispatch(
@@ -1155,135 +1629,12 @@ class StockActions
             'ITEM-WASTEGED-CREATED',
             'item = ' . $request->item['name'] . '  from stock = ' . $request->stock['name']
         );
-        return StockReports::get_item_wastages((object) []);
-    }
 
-    public static function create_container_balance_partition(Request $request)
-    {
-        DB::beginTransaction();
-
-        $partition = new ContainerPartition();
-        $partition->created_user_id = auth()->id();
-        $partition->amount = $request->float('amount');
-        $partition->percent = $request->float('percent');
-        $partition->base_amount = $request->float('base_amount');
-        $partition->container_id = $request->integer('package_id');
-        $partition->share_holder_id = $request->integer('share_holder');
-        $partition->save();
-        $package = ItemPackage::find($request->integer('package_id'));
-        $balance = self::update_account_balance(
-            new AccountsActions::$modelNameResolver['ShareHolderAccount'](),
-            $package->currency_id,
-            $request->integer('share_holder'),
-            $request->float('amount'),
-            'share_holder_id',
-            false
-        );
-
-        self::create_new_statement(
-            new AccountsActions::$modelNameResolver['ShareHolderLedger'](),
-            $request->integer('share_holder'),
-            'share_holder_id',
-            $package->currency_id,
-            null,
-            'CONTAINER-PROFIT-PARTITION',
-            $balance,
-            0,
-            $request->float('amount'),
-            'د ' . $package->code . ' کود کانتینر  ' . $request->percent . '%' . ' د ګټي ویش د ' . $request->base_amount . ' د درکه څخه',
-            false,
-            null
-        );
-        DB::commit();
-        return ContainerPartition::with('share_holder')->where('container_id', $request->integer('package_id'))
-            ->get();
-    }
-
-    public static function add_purchase_to_container(Request $request)
-    {
-        DB::beginTransaction();
-
-        foreach ($request->items as $item) {
-            $item = (object) $item;
-            $container_details = new PurchaseContainerDetials();
-            $container_details->item_id = $item->item_id;
-            $container_details->quantity = isset($item->quantity) ? $item->quantity : 0;
-            $container_details->price = $item->price;
-            $container_details->container_id = $request->container_id;
-            $container_details->purchase_id = $item->purchase_id;
-            $container_details->currency_id = $item->currency_id;
-            $container_details->total_amount = $container_details->quantity * $item->price;
-            $container_details->save();
-
-            $purchase_details = PurchaseDetails::find($item->id);
-            $purchase_details->processed_quantity += $item->quantity ?? 0;
-            if ($purchase_details->processed_quantity > $purchase_details->quantity) {
-                return response()->json(
-                    (array) [
-                        'message' => 'Something Went Wrong in Quantity'
-                    ],
-                    412
-                );
-            }
-            $purchase_details->save();
-        }
-
-        DB::commit();
-
-        return DB::table('purchase_details', 'pd')
-            ->join('purchases', 'pd.purchase_id', 'purchases.id')
-            ->join('currencies', 'purchases.currency_id', 'currencies.id')
-            ->join('suppliers', 'purchases.supplier_id', 'suppliers.id')
-            ->join('purchase_container_detials', 'purchases.id', 'purchase_container_detials.purchase_id')
-            ->join('items', 'purchase_container_detials.item_id', 'items.id')
-            ->where('purchase_container_detials.container_id', $request->container_id)
-            ->select([
-                'items.name as item',
-                'items.unit',
-                'purchase_container_detials.price',
-                'purchase_container_detials.quantity',
-                'pd.remarks',
-                'purchase_container_detials.total_amount',
-                'purchases.bill_no',
-                'purchases.created_at',
-                'purchases.currency_id',
-                'purchases.id',
-                'currencies.name as currency',
-                'currencies.symbol as symbol',
-                'suppliers.name as supplier',
-            ])->get();
-    }
-
-    public static function add_lots_to_container(Request $request): JsonResource
-    {
-        DB::beginTransaction();
-        foreach ($request->lots as $lot) {
-            $lot = (object) $lot;
-            $in_lot = PickInventory::find($lot->id);
-            $in_lot->purchase_container_id = $request->container_id;
-            $in_lot->save();
-        }
-
-        DB::commit();
-
-        return new GlobalModelResource(
-            PickInventory::with(['item', 'pick'])
-                ->where('purchase_container_id', $request->container_id)
-                ->get()
-        );
-
-    }
-
-    public static function add_expense_to_container(Request $request)
-    {
-        $expense = new PurchaseContainerExpense();
-        $expense->currency_id = $request->currency;
-        $expense->purchase_container_id = $request->container_id;
-        $expense->expense_code_id = $request->expense;
-        $expense->amount = $request->amount;
-        $expense->save();
-
-        return 'success';
+        return StockReports::get_item_wastages((object) [
+            'items' => [],
+            'start_date' => false,
+            'end_date' => false
+        ]);
     }
 
     public static function export_new_package(CreateExportRequest $request): mixed
@@ -1373,5 +1724,210 @@ class StockActions
 
         return StockReports::get_exported_item_report((object) []);
     }
+    public static function update_item_price(Request $request): mixed
+    {
 
+        $inventory = Inventory::find($request->item['id']);
+        $inventory->final_price = $request->item['final_price'];
+        $inventory->price = $request->item['price'];
+        $inventory->total_amount = $inventory->quantity * $request->item['price'];
+        $inventory->save();
+
+
+        return StockReports::get_stock_inventory((object) ['id' => $inventory->stock_id]);
+    }
+
+    public static function update_item_inventory_qty(Request $request): mixed
+    {
+
+        $inventory = Inventory::find($request->item['id']);
+        $inventory->quantity = $request->item['quantity'];
+        $inventory->total_amount = $inventory->quantity * $request->item['price'];
+        $inventory->save();
+
+
+        return StockReports::get_stock_inventory((object) ['id' => $inventory->stock_id]);
+    }
+    public static function create_new_purchase_order(Request $request): mixed
+    {
+
+        DB::beginTransaction();
+
+        (new PurchaseOrders())->setData((object) [
+            'supplier' => $request->supplier['id'],
+            'item' => $request->item['id'],
+            'stock' => $request->stock['id'],
+            'unit' => $request->unit['id'],
+            'quantity' => $request->quantity,
+            'price' => $request->price,
+            'remarks' => $request->remarks,
+            'bill_no' => $request->bill_no,
+        ])->save();
+        $units = collect($request->item['units']);
+        $cunit = $units->where('unit_id', $request->unit['id'])->first();
+        $quantity = ($request->item['unit_id'] == $request->unit['id']
+            ? $request->quantity
+            : ($request->quantity / $cunit['quantity']) * $cunit['equivalent']
+        );
+
+        if (
+            self::is_in_stock_exist(
+                $request->stock['id'],
+                $request->item['id'],
+            )
+        ) {
+            $inventory = self::update_item_inventory(
+                $request->stock['id'],
+                $request->item['id'],
+                0,
+                0,
+                0,
+                false,
+                (object) [
+                    0 => (object) [
+                        'key' => 'pending_quantity',
+                        'value' => $quantity
+                    ],
+                    'is_deduction' => false
+                ]
+            );
+        } else {
+            $inventory = self::create_inventory(
+                $request->stock['id'],
+                $request->item['id'],
+                0,
+                0,
+                0,
+                null,
+                (object) [
+                    0 => (object) [
+                        'key' => 'pending_quantity',
+                        "value" => $quantity
+                    ]
+                ]
+            );
+        }
+
+        DB::commit();
+
+        return true;
+    }
+    public static function update_purchase_order_purchase_quantity(Request $request): mixed
+    {
+        DB::transaction(function () use ($request) {
+
+            $calcQty = function ($qty) use ($request): float {
+                if (count($request->item['units']) == 0) {
+                    return (float) $qty;
+                }
+                $units = collect($request->item['units']);
+                $cunit = $units->where('unit_id', $request->unit['id'])->first();
+                return (float) ($request->item['unit_id'] == $request->unit['id']
+                    ? $qty
+                    : ($qty / $cunit['quantity']) * $cunit['equivalent']
+                );
+            };
+
+            $order = PurchaseOrders::find($request->id);
+
+            self::update_item_inventory(
+                $request->stock['id'],
+                $request->item['id'],
+                0,
+                0,
+                0,
+                false,
+                (object) [
+                    0 => (object) [
+                        'key' => 'pending_quantity',
+                        'value' => ($calcQty($order->order_quantity) - $calcQty($order->purchase_quantity)) + ($calcQty($request->purchase_quantity - $calcQty($request->order_quantity)))
+                    ],
+                    'is_deduction' => true
+                ]
+            );
+
+            $order->purchase_quantity = $request->purchase_quantity;
+            $order->save();
+
+
+
+
+        });
+
+        return true;
+    }
+
+    public static function create_new_sale_refunds(Request $request): mixed
+    {
+        DB::beginTransaction();
+
+        foreach ($request->items as $item) {
+            $item = (object) $item;
+            $sale_details = SaleDetails::find($item->id);
+            $sale_details->return_quantity += $item->r_quantity;
+            $sale_details->save();
+
+            $return_item = new ReturnedSaleItems();
+            $return_item->remarks = $item->r_remarks;
+            $return_item->quantity = $item->r_quantity;
+            $return_item->price = $item->r_price;
+            $return_item->created_user_id = auth()->user()->id;
+            $return_item->sale_details_id = $sale_details->id;
+            $return_item->item_id = $sale_details->item_id;
+            $return_item->unit_id = $sale_details->unit_id;
+            $return_item->stock_id = $sale_details->stock_id;
+            $return_item->save();
+
+            self::update_item_inventory(
+                $sale_details->stock_id,
+                $sale_details->item_id,
+                $item->r_quantity,
+                0,
+                0,
+                true
+            );
+
+            UniversalTransactionEvent::dispatch((object) [
+                'total_amount' => 0,
+                'discount_amount' => 0,
+                'discount' => 0,
+                'discount_type' => (bool) false,
+                'refund' => $item->r_quantity * $item->r_price,
+                'profit' => 0,
+                'expense' => 0,
+                'department' => 'ITEM-SALE',
+                'type' => 'income',
+                'currency' => $item->currency
+            ]);
+
+            $balance = self::update_account_balance(
+                new AccountsActions::$modelNameResolver['CustomerAccount'](),
+                $item->currency,
+                $item->customer_id,
+                ($item->r_quantity * $item->r_price),
+                'customer_id',
+                false
+            );
+
+            self::create_new_statement(
+                new AccountsActions::$modelNameResolver['CustomerLedger'](),
+                $item->customer_id,
+                'customer_id',
+                $item->currency,
+                null,
+                'ITEM-SALE-RETURN',
+                $balance,
+                $item->r_quantity * $item->r_price,
+                0,
+                '',
+                false,
+                $item->bill_no
+            );
+        }
+
+
+        DB::commit();
+
+        return response()->json(['true'], 200);
+    }
 }

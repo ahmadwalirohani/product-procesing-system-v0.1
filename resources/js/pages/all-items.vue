@@ -60,18 +60,6 @@
                       sm="6"
                       md="6"
                     >
-                      <AppTextField
-                        v-model="ItemFormModel.code"
-                        label="کو‌ډ"
-                        :rules="[requiredValidator]"
-                        class="ps-font"
-                      />
-                    </VCol>
-                    <VCol
-                      cols="12"
-                      sm="6"
-                      md="6"
-                    >
                       <VAutocomplete
                         v-model="ItemFormModel.type"
                         class="ps-font mt-6"
@@ -84,9 +72,22 @@
                         persistent-hint
                       />
                     </VCol>
+                    <VCol
+                      cols="12"
+                      sm="6"
+                      md="6"
+                    >
+                      <VTextField
+                        v-model="ItemFormModel.code"
+                        label="کو‌ډ"
+                        :rules="[requiredValidator]"
+                        class="ps-font"
+                      />
+                    </VCol>
+                   
                   
                     <VCol cols="6">
-                      <AppSelect
+                      <VAutocomplete
                         v-model="ItemFormModel.unit"
                         :rules="[requiredValidator]"
                         :items="Units"
@@ -95,6 +96,7 @@
                         label="واحد"
                       />
                     </VCol>
+                    
                     <VCol
                       cols="12"
                       sm="4"
@@ -127,6 +129,25 @@
                         item-value="id"
                         item-title="name"
                         label="ګدام"
+                      />
+                    </VCol>
+                    <VCol cols="4">
+                      <VCheckbox
+                        v-model="ItemFormModel.is_on_batch_no"
+                        class="mt-5"
+                        label="آیا Batch No لري"
+                      />
+                    </VCol>
+                    <VCol
+                      cols="12"
+                      sm="6"
+                      md="6"
+                    >
+                      <AppTextField
+                        v-model="ItemFormModel.batch_no"
+                        label="‌Batch No"
+                        class="ps-font"
+                        type="number"
                       />
                     </VCol>
                     <VCol cols="12">
@@ -345,6 +366,12 @@
 
         <!-- Actions  -->
         <template #item.actions="{ item }">
+          <VBadge
+            v-if="item.raw.is_on_batch_no"
+            icon="tabler-check"
+            class="ml-10"
+            title="Item is based on Batch No"
+          />
           <IconBtn
             v-show="false"
             @click="deleteDialog = true, UserForm.id = item.raw.id"
@@ -562,7 +589,7 @@
                 <AppSelect
                   v-model="ItemIngredientModel.item"
                   label="جنس"
-                  :items="ItemRows?.filter(i => i.is_raw)"
+                  :items="ItemRows?.filter(i => i.is_packaging)"
                   class="ps-font"
                   item-value="id"
                   return-object
@@ -940,6 +967,8 @@ const ItemFormModel = reactive({
   is_update: false,
   id: null,
   stock: null,
+  is_on_batch_no: false,
+  batch_no: null,
   ShowSuccessMsg: false,
   ShowErrorMsg: false,
   ClearForm: function(){
@@ -949,11 +978,13 @@ const ItemFormModel = reactive({
     this.stock = null
     this.category = 'raw-item'
     this.unit = null
+    this.batch_no = null
     this.StoreLoading = false
     this.is_update = false
     this.id = null
     this.quantity = null
     this.price = null
+    this.is_on_batch_no = false
   },
 })
 
@@ -968,6 +999,7 @@ const UpdateItemFn = row => {
   else if(row.is_semi_raw) ItemFormModel.category  = 'semi_raw'
   
   ItemFormModel.is_update = true
+  ItemFormModel.is_on_batch_no = row.is_on_batch_no
   ItemFormModel.id = row.id
   isDialogVisible.value = true
 }
@@ -1177,7 +1209,7 @@ onBeforeMount(async () => {
       }))
     }`)
       .then(res=>{
-        Units.value = res.data.data
+        Units.value = res.data.data.filter(unit =>  unit.status == 1)
       })
   }
 

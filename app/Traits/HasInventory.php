@@ -20,10 +20,10 @@ trait HasInventory
         float|null $quantity = 0,
         float $price = 0,
         float|null $per_quantity = 0,
-        string|null $code = null,
+        string|null $batch_no = null,
         object|array $extra = []
 
-    ): void {
+    ): object {
         $inventory = new Inventory();
         $inventory->stock_id = $stock_id;
         $inventory->item_id = $item_id;
@@ -31,11 +31,13 @@ trait HasInventory
         $inventory->price = $price;
         $inventory->per_quantity = $per_quantity;
         $inventory->total_amount = $price * $quantity;
-        $inventory->code = $code;
+        $inventory->batch_no = $batch_no;
         foreach ($extra as $column) {
             $inventory[$column->key] = $column->value;
         }
         $inventory->save();
+
+        return $inventory;
     }
 
     /**
@@ -56,28 +58,38 @@ trait HasInventory
         float $price = 0,
         bool $is_deduction = false,
         object|array $extra = [],
+        string|bool $batch_no = false
     ): object {
         $inventory = Inventory::find(
             Inventory::where([
                 'item_id' => $item_id,
                 'stock_id' => $stock_id
-            ])->first()->id
+            ])
+                ->when($batch_no && strlen($batch_no) > 0, function ($query) use ($batch_no) {
+                    $query->whereBatchNo($batch_no);
+                })->first()->id
         );
 
-        $inventory->total_amount = (
-            $is_deduction
-            ? ($total_amount == 0 ? $inventory->total_amount - (floatval(number_format(($inventory->total_amount / $inventory->quantity), 3)) * $quantity) : $inventory->total_amount - $total_amount)
-            : $inventory->total_amount + $total_amount
-        );
-        $inventory->quantity = (
-            $is_deduction
-            ? $inventory->quantity - $quantity
-            : $inventory->quantity + $quantity
-        );
-        if ($inventory->quantity && !$is_deduction)
-            $inventory->price = $inventory->total_amount / $inventory->quantity;
+        if ($quantity > 0) {
+            $inventory->total_amount = (
+                $is_deduction
+                ? ($total_amount == 0 ? $inventory->total_amount - (floatval(number_format(($inventory->total_amount / $inventory->quantity), 3)) * $quantity) : $inventory->total_amount - $total_amount)
+                : $inventory->total_amount + $total_amount
+            );
+            $inventory->quantity = (
+                $is_deduction
+                ? $inventory->quantity - $quantity
+                : $inventory->quantity + $quantity
+            );
+
+            if ($inventory->quantity && !$is_deduction)
+                $inventory->price = $inventory->total_amount / $inventory->quantity;
+        }
         foreach ($extra as $column) {
-            $inventory[$column->key] = $column->value;
+            if (!is_bool($column) && $column->key == 'pending_quantity')
+                $inventory[$column->key] = $extra->is_deduction ? ($inventory[$column->key] - $column->value) : ($inventory[$column->key] + $column->value);
+            else if (!is_bool($column))
+                $inventory[$column->key] = $column->value;
         }
         $inventory->save();
 
@@ -88,12 +100,17 @@ trait HasInventory
         int $stock_id,
         int $item_id,
         float $quantity,
-        bool $for_deduction = false
+        bool $for_deduction = false,
+        string|bool $batch_no = false
     ): bool {
         $inventory = Inventory::where([
             'stock_id' => $stock_id,
-            'item_id' => $item_id
-        ])->first();
+            'item_id' => $item_id,
+        ])
+            ->when($batch_no && strlen($batch_no) > 0, function ($query) use ($batch_no) {
+                $query->whereBatchNo($batch_no);
+            })
+            ->first();
 
         return $for_deduction
             ? ($inventory->quantity - $quantity) < 0
@@ -103,11 +120,15 @@ trait HasInventory
     protected static function is_in_stock_exist(
         int $stock_id,
         int $item_id,
+        string|bool $batch_no = false
     ): bool {
         $inventory = Inventory::where([
             'item_id' => $item_id,
             'stock_id' => $stock_id
-        ]);
+        ])
+            ->when($batch_no && strlen($batch_no) > 0, function ($query) use ($batch_no) {
+                $query->whereBatchNo($batch_no);
+            });
 
         return $inventory->first()
             ? true

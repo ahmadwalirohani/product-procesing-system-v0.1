@@ -79,16 +79,18 @@
             <div>
                 <p><strong>تاریخ:</strong> {{ now() }} </p>
                 <p><strong> مشتري نوم:</strong> <span id="customer"></span> </p>
-                <p><strong>برانچ:</strong> <span id="branch"></span> </p>
+                <p><strong id="branch_title">برانچ:</strong> <span id="branch"></span> </p>
             </div>
             <div>
                 <img class="logo" src="{{ $system_info->company_logo }}" alt="شعار الشركة">
             </div>
         </div>
 
-        <h2>صادره اجناس</h2>
+        <h2 id="title">صادره اجناس</h2>
         <ol id="items">
-            <li> <span>خالصه پنبه |</span>&nbsp;&nbsp;<span><code>1230</code> Kg</span> </li>
+            <li> <span>خالصه پنبه
+                    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;|</span>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span><code>1230</code>
+                    Kg</span> </li>
         </ol>
         <!-- Add more items as needed -->
 

@@ -124,7 +124,7 @@ class AccountsReports
     public static function get_customer_as_items(object $payload): JsonResource
     {
         return new GlobalModelResource(
-            Customer::where('status', 1)->selectRaw('id , name , code , phone, false as isActive')->get()
+            Customer::with('balancies')->where('status', 1)->selectRaw('id , name , code , phone, false as isActive')->get()
         );
     }
 
@@ -262,37 +262,37 @@ class AccountsReports
                 return $query->where('currency_id', $payload->currency->id)
                     ->where('balance', '>', 0);
             }
-        ])->selectRaw('id, name , code , "خریدار" as type')->get();
+        ])->whereStatus(true)->selectRaw('id, name , code , "خریدار" as type')->get();
         $CustomerAccount = Customer::with([
             'balancies' => function ($query) use ($payload) {
                 return $query->where('currency_id', $payload->currency->id)
                     ->where('balance', '<', 0);
             }
-        ])->selectRaw('id, name , code , "مشتري" as type')->get();
+        ])->whereStatus(true)->selectRaw('id, name , code , "مشتري" as type')->get();
         $ConsigneeAccount = Consignee::with([
             'balancies' => function ($query) use ($payload) {
                 return $query->where('currency_id', $payload->currency->id)
                     ->where('balance', '<', 0);
             }
-        ])->selectRaw('id, name , code , "پارټي / کونسایني" as type')->get();
+        ])->whereStatus(true)->selectRaw('id, name , code , "پارټي / کونسایني" as type')->get();
         $EmployeeAccount = Employee::with([
             'balancies' => function ($query) use ($payload) {
                 return $query->where('currency_id', $payload->currency->id)
                     ->where('balance', '>', 0);
             }
-        ])->selectRaw('id, name , code , "کارمند" as type')->get();
+        ])->whereStatus(true)->selectRaw('id, name , code , "کارمند" as type')->get();
         $ShareHolderAccount = ShareHolder::with([
             'balancies' => function ($query) use ($payload) {
                 return $query->where('currency_id', $payload->currency->id)
                     ->where('balance', '>', 0);
             }
-        ])->selectRaw('id, name , code , "شریک" as type')->get();
+        ])->whereStatus(true)->selectRaw('id, name , code , "شریک" as type')->get();
         $CommissionerAccount = Commissioner::with([
             'balancies' => function ($query) use ($payload) {
                 return $query->where('currency_id', $payload->currency->id)
                     ->where('balance', '>', 0);
             }
-        ])->selectRaw('id, name , code , "کمیشنکار" as type')->get();
+        ])->whereStatus(true)->selectRaw('id, name , code , "کمیشنکار" as type')->get();
 
         return new GlobalModelResource(
             collect($SupplierAccount)->merge($CommissionerAccount)->merge($ConsigneeAccount)->merge($CustomerAccount)->merge($EmployeeAccount)->merge($ShareHolderAccount)
@@ -306,37 +306,38 @@ class AccountsReports
                 return $query->where('currency_id', $payload->currency->id)
                     ->where('balance', '<', 0);
             }
-        ])->selectRaw('id, name , code , "خریدار" as type')->get();
+        ])
+            ->whereStatus(true)->selectRaw('id, name , phone , address, code , "خریدار" as type')->get();
         $CustomerAccount = Customer::with([
             'balancies' => function ($query) use ($payload) {
                 return $query->where('currency_id', $payload->currency->id)
                     ->where('balance', '>', 0);
             }
-        ])->selectRaw('id, name , code , "مشتري" as type')->get();
+        ])->whereStatus(true)->selectRaw('id, name , phone , address, code , "مشتري" as type')->get();
         $ConsigneeAccount = Consignee::with([
             'balancies' => function ($query) use ($payload) {
                 return $query->where('currency_id', $payload->currency->id)
                     ->where('balance', '>', 0);
             }
-        ])->selectRaw('id, name , code , "پارټي / کونسایني" as type')->get();
+        ])->whereStatus(true)->selectRaw('id, name , phone , address, code , "پارټي / کونسایني" as type')->get();
         $EmployeeAccount = Employee::with([
             'balancies' => function ($query) use ($payload) {
                 return $query->where('currency_id', $payload->currency->id)
                     ->where('balance', '<', 0);
             }
-        ])->selectRaw('id, name , code , "کارمند" as type')->get();
+        ])->whereStatus(true)->selectRaw('id, name , phone , address, code , "کارمند" as type')->get();
         $ShareHolderAccount = ShareHolder::with([
             'balancies' => function ($query) use ($payload) {
                 return $query->where('currency_id', $payload->currency->id)
                     ->where('balance', '<', 0);
             }
-        ])->selectRaw('id, name , code , "شریک" as type')->get();
+        ])->whereStatus(true)->selectRaw('id, name , phone , address, code , "شریک" as type')->get();
         $CommissionerAccount = Commissioner::with([
             'balancies' => function ($query) use ($payload) {
                 return $query->where('currency_id', $payload->currency->id)
                     ->where('balance', '<', 0);
             }
-        ])->selectRaw('id, name , code , "کمیشنکار" as type')->get();
+        ])->whereStatus(true)->selectRaw('id, name , phone , address, code , "کمیشنکار" as type')->get();
 
         return new GlobalModelResource(
             collect($SupplierAccount)->merge($CommissionerAccount)->merge($ConsigneeAccount)->merge($CustomerAccount)->merge($EmployeeAccount)->merge($ShareHolderAccount)

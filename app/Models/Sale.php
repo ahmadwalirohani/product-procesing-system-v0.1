@@ -35,6 +35,15 @@ class Sale extends Model
         ]);
     }
 
+    public function commissioner(): BelongsTo
+    {
+        return $this->belongsTo(Commissioner::class)->select([
+            'id',
+            'name',
+            'code'
+        ]);
+    }
+
     public function consignee(): BelongsTo
     {
         return $this->belongsTo(Consignee::class);

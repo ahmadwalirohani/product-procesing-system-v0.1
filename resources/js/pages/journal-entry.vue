@@ -92,8 +92,9 @@
               </VCol>
               <VCol cols="12">
                 <VList
+                  v-model:selected="selectedBill"
                   lines="three"
-                  select-strategy="single-leaf"
+                  select-strategy="multiple-leaf"
                   max-height="350"
                   min-height="400"
                 >
@@ -103,16 +104,24 @@
                     :key="index"
                     :value="account.id"
                     :disabled="account.remaining_amount == 0"
-                    @click="onSelectBill(account.isActive,index)"
                   >
-                    <template #prepend>
+                    <template #prepend="{ isActive }">
                       <VListItemAction start>
-                        <VCheckboxBtn :model-value="account.isActive" />
+                        <VCheckboxBtn :model-value="isActive" />
                       </VListItemAction>
                     </template>
-                    <VListItemTitle>بیل نمبر :   {{ account.bill_no }}  &nbsp;&nbsp;&nbsp; جمله مبلغ : {{ account.total_amount }} {{ account.currency.symbol }}</VListItemTitle>
+                    <VListItemTitle>بیل نمبر :   {{ account.bill_no }} </VListItemTitle>
+                    <VListItemSubtitle> جمله مبلغ : {{ account.total_amount }} {{ account.currency.symbol }}  &nbsp;&nbsp; باقي مبلغ:- {{ account.remaining_amount }} {{ account.currency.symbol }} </VListItemSubtitle>
                   </VListItem>
                 </VList>
+
+                <VBtn
+                  color="default"
+                  class="mt-2"
+                  @click="onClearBills"
+                >
+                  تصفیه کول
+                </VBtn>
               </VCol>
             </VRow>
           </VCardText>
@@ -262,9 +271,9 @@
 import axiosIns from '@/plugins/axios'
 import print from '@/plugins/print'
 import { wordifyfa } from '@/plugins/wordifyfa'
-import { computed, onBeforeMount, reactive, ref } from 'vue'
 
 const value = ref('')
+const selectedBill = ref([])
 
 const progress = computed(() => {
   return Math.min(100, value.value.length * 10)
@@ -412,6 +421,7 @@ const JournalEntryModel = reactive({
     this.remarks = false
     this.is_print = false
     AccountDetails.value  = []
+    selectedBill.value = []
   },
   Validation: {
     credit_type: false,
@@ -462,20 +472,22 @@ const ChangeCurrencyFn = type => {
 const GetBalanceOfAccountFn = (account, type) => {
   JournalEntryModel.Balancies[type+'_new_balance'] = account?.balancies?.filter(b => b.currency_id == JournalEntryModel[type+'_currency'].currency_id )[0]?.balance || 0
   JournalEntryModel.Balancies[type+'_old_balance'] = account?.balancies?.filter(b => b.currency_id == JournalEntryModel[type+'_currency'].currency_id )[0]?.balance || 0
-  if(type == 'credit'  && JournalEntryModel.credit_type.value == 'Suppliers')
+
+  if((type == 'credit'  && JournalEntryModel.credit_type.value == 'Suppliers')|| (type == 'debit' && JournalEntryModel.debit_type.value == 'Customers'))
   {
     axiosIns.get(`/general/resources/${
       btoa(encodeURIComponent(JSON.stringify({
         _class: 'StockReports',
         _method_name: 'get_account_purchases_or_sales',
-        type: JournalEntryModel.credit_type,
-        account: JournalEntryModel.credit_account,
+        type: JournalEntryModel[type + '_type'],
+        account: JournalEntryModel[type + '_account'],
       })))
     }`)
       .then(Response=>{
         AccountDetails.value = Response.data.data
       })
   }
+ 
 }
 
 const CalcBalanceAmount = (balancies, amount, ex_amount, rate, type) =>
@@ -507,6 +519,8 @@ const onSubmit = () => {
   {
     JournalEntryModel.StoreLoading = true
 
+    JournalEntryModel.bill_no = selectedBill.value.length? selectedBill.value[0] : null
+
     const Config = {
       _class: 'FianancialActions',
       _validation_class: 'CreateJournalEntryRequest',
@@ -530,15 +544,6 @@ const onSubmit = () => {
   }
 }
 
-const onSelectBill = (isActive, index) => {
-  AccountDetails.value[index].isActive = !isActive
-  if(!isActive)
-  {
-    return  JournalEntryModel.bill_no =  AccountDetails.value[index].id
-  }
-  
-  return JournalEntryModel.bill_no = null
-}
 
 onBeforeMount(async () => {
   if(!Currencies.value)
@@ -567,5 +572,30 @@ const PrintOut = ()=>{
     remarks: JournalEntryModel.remarks,
     bank_name: JournalEntryModel.debit_account.name,
   })
+}
+
+const onClearBills = () => {
+  if(selectedBill.value.length)
+  {
+    const Config = {
+      _class: 'StockActions',
+      _method_name: 'discharge_purchase_bills',
+    }
+
+    axiosIns.post('/general/actions', Object.assign({}, Config, {
+      bills: selectedBill.value,
+    }))
+      .then(Response=>{
+        JournalEntryModel.StoreLoading = false
+        ReportModels.ShowSuccessMsg = true
+
+        JournalEntryModel.ClearForm()
+      })
+      .catch(Error=>{
+        JournalEntryModel.StoreLoading=  false
+        ReportModels.ErrorMsg = Error.response.data.message
+        ReportModels.ShowErrorMsg = true
+      })
+  }
 }
 </script>

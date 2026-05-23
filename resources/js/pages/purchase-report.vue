@@ -99,6 +99,7 @@
               <th>بیل نمبر</th>
               <th>تاریخ</th>
               <th>جمله مبلغ</th>
+              <th>مصارف مبلغ</th>
               <th>تفصیل</th>
             </tr>
           </thead>
@@ -107,12 +108,15 @@
               v-for="(purchase,index) in ReportData"
               :key="index"
             >
-              <tr>
+              <tr :style="{ backgroundColor: ` ${purchase.is_holded ? 'rgb(245 201 179 / 47%)' : 'inherit'} ` }">
                 <td>
                   <IconBtn @click="purchase.is_expand = !purchase.is_expand">
                     <VIcon :icon="purchase.is_expand ? 'tabler-circle-minus' : 'tabler-circle-plus'" />
                   </IconBtn>
-                  <IconBtn @click="PrintBillFn(purchase)">
+                  <IconBtn
+                    :disabled="purchase.is_holded"
+                    @click="PrintBillFn(purchase)"
+                  >
                     <VIcon icon="tabler-printer" />
                   </IconBtn>
                 </td>
@@ -121,6 +125,7 @@
                 <td><VChip>{{ purchase.bill_no }}</VChip></td>
                 <td>{{ new Date(purchase.created_at).toDateString() }}</td>
                 <td><code>{{ purchase.total_amount }} {{ purchase.currency.symbol }}</code></td>
+                <td><code>{{ purchase.expense_amount }} {{ purchase.currency.symbol }}</code></td>
                 <td>{{ purchase.remarks }}</td>
               </tr>
               <tr
@@ -158,6 +163,39 @@
             </template>
           </tbody>
         </VTable>
+
+        <div>
+          <span>جمله مبلغ :-</span>
+          <code>
+            {{
+              Number(
+                ReportData?.reduce((p, c) => p + c.total_amount, 0)
+              ).toFixed(2)
+            }}</code>
+          <br>
+          <span>جمله جنس :-</span>
+          <code>
+            {{
+              Number(
+                ReportData?.reduce(
+                  (p, c) => p + c.details.reduce((p1, c1) => p1 + +(c1.quantity), 0),
+                  0
+                )
+              ).toFixed(2)
+            }}</code>
+          <br>
+          <span>جمله مصارف :-</span>
+          <code>
+            {{
+              Number(
+                ReportData?.reduce(
+                  (p, c) => p + Number(c.expense_amount),
+                  0
+                )
+              ).toFixed(2)
+            }}</code>
+          <br>
+        </div>
       </VCardText>
     </VCard>
   </div>
@@ -165,7 +203,6 @@
 
 <script setup>
 import axiosIns from '@/plugins/axios'
-import { onBeforeMount, reactive, ref } from 'vue'
 import print from '@/plugins/print'
 
 const ReportModels = reactive({
@@ -269,6 +306,7 @@ const PrintBillFn = PurchaseModel => {
     supplier: PurchaseModel.supplier.name,
     phone: PurchaseModel.supplier.phone,
     bill_no: PurchaseModel.bill_no,
+    remarks: PurchaseModel.remarks,
     date: new Date(PurchaseModel.created_at).toDateString(),
   })
 }

@@ -155,6 +155,35 @@
           <template #item.balance="{ item }">
             {{ item.raw.balance }} {{ item.raw.currency.symbol }}
           </template>
+
+          <template #item.remarks="{ item }">
+            <span
+              v-if="!item.raw.is_remarks_edit"
+              @click="item.raw.is_remarks_edit = true"
+            > {{ item.raw.remarks }} </span>
+            <VMenu
+              v-model="item.raw.is_remarks_edit"
+              :close-on-content-click="false"
+              location-strategy="connected"
+              location="middle"
+            />
+            <VTextField
+              v-if="item.raw.is_remarks_edit"
+              v-model="item.raw.remarks"
+              autofocus
+              style="width: 400px;"
+              @keyup.enter="editLedger(item.raw.remarks,'remarks',item.raw)"
+            >
+              <template #append>
+                <IconBtn
+                  :loading="item.raw.eloading"
+                  @click="editLedger(item.raw.remarks,'remarks',item.raw)"
+                >
+                  <VIcon icon="tabler-device-floppy" />
+                </IconBtn>
+              </template>
+            </VTextField>
+          </template>
           <!-- pagination -->
           <template #bottom>
             <VDivider />
@@ -261,9 +290,8 @@
 
 <script setup>
 import { paginationMeta } from '@/@fake-db/utils'
-import { default as axios, default as axiosIns } from '@axios'
-import { onBeforeMount, reactive } from 'vue'
 import print from '@/plugins/print'
+import { default as axios, default as axiosIns } from '@axios'
 import { VDataTableServer } from 'vuetify/labs/VDataTable'
 
 const totalPage = ref(1)
@@ -304,6 +332,27 @@ const ReportModels = reactive({
   account: null,
   filterAccount: '',
 })
+
+
+const editLedger = (value, field, raw) =>{
+  const Config = { 
+    _class: 'FianancialActions',
+    _method_name: 'edit_ledger_fields',
+    model: 'CustomerLedger',
+    id: raw.id,
+    value,
+    field,
+  }
+
+  raw.eloading = true
+
+  axiosIns.post('/general/actions', Config)
+    .then(Response=>{
+      raw.is_remarks_edit = false
+      onSearchFn()
+    })
+    .finally(()=> raw.eloading = false)
+}
 
 // Headers
 const headers = [

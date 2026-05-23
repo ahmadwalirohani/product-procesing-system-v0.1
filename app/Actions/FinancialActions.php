@@ -2,18 +2,24 @@
 namespace App\Actions;
 
 use App\Events\OnUserAction;
+use App\Events\UniversalTransactionEvent;
 use App\Http\Requests\CreateBankRequest;
 use App\Http\Requests\CreateJournalEntryRequest;
 use App\Models\Bank;
 use App\Models\BankAccount;
+use App\Models\Currency;
+use App\Models\FinanceStatistic;
 use App\Models\Purchase;
+use App\Models\Sale;
 use App\Models\SystemInfo;
 use App\Models\Till;
 use App\Models\TillAccount;
 use App\Reports\FinancialReports;
+use App\Reports\SettingReports;
 use App\Traits\HasBalance;
 use App\Traits\HasJournalEntry;
 use App\Traits\HasLedger;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +28,12 @@ use Illuminate\Support\Str;
 class FinancialActions
 {
     use HasBalance, HasJournalEntry, HasLedger;
+
+    protected static array $models = [
+        'SupplierLedger' => \App\Models\SupplierLedger::class,
+        'CustomerLedger' => \App\Models\CustomerLedger::class,
+        'JournalEntry' => \App\Models\JournalEntry::class,
+    ];
 
     public static function store_bank(CreateBankRequest $createBankRequest)
     {
@@ -150,21 +162,29 @@ class FinancialActions
 
         $isPersonalTypeT = self::resolve_account_type_of_personals($request->credit_type['value'], $request->debit_type['value']);
 
-        if ($request->bill_no) {
-            $purchase = Purchase::find($request->bill_no);
-            $purchase->paid_amount += $request->exchanged_amount;
-            $purchase->remaining_amount = $purchase->total_amount - $purchase->paid_amount;
-            $purchase->save();
+        $bill = null;
+
+        if ($request->bill_no && $request->credit_type['value'] == 'Suppliers') {
+            $bill = Purchase::find($request->bill_no);
+            $bill->paid_amount += $request->exchanged_amount;
+            $bill->remaining_amount = $bill->total_amount - $bill->paid_amount;
+            $bill->save();
+        } else if ($request->bill_no && $request->debit_type['value'] == 'Customers') {
+            $bill = Sale::find($request->bill_no);
+            $bill->paid_amount += $request->exchanged_amount;
+            $bill->remaining_amount = $bill->total_amount - $bill->paid_amount;
+            $bill->save();
         }
 
 
         if ($isPersonalTypeT) {
 
+
             $balance = self::update_account_balance(
                 new AccountsActions::$modelNameResolver[Str::of($request[Str::of($isPersonalTypeT)->append('_type')->toString()]['value'])->singular()->append('Account')->toString()](),
                 $request[Str::of($isPersonalTypeT)->append('_currency')->toString()]['currency_id'],
                 $request[Str::of($isPersonalTypeT)->append('_account')->toString()]['id'],
-                $isPersonalTypeT == 'credit' ? $request->float('amount') : $request->float('exchanged_amount'),
+                $isPersonalTypeT == 'credit' ? $request->float('exchanged_amount') : $request->float('amount'),
                 Str::of($request[Str::of($isPersonalTypeT)->append('_type')->toString()]['key'])->singular()->lower()->append('_id')->toString(),
                 self::check_account_balance_ability(
                     $isPersonalTypeT,
@@ -179,12 +199,12 @@ class FinancialActions
                 $request[Str::of($isPersonalTypeT)->append('_currency')->toString()]['currency_id'],
                 Str::of($isPersonalTypeT)->singular()->upper()->append('-')->append(strtoupper($request[Str::of($isPersonalTypeT)->append('_type')->toString()]['value']))->append('-AMOUNT-OF-' . ($isPersonalTypeT == 'credit' ? strtoupper($request->debit_type['value']) : strtoupper($request->credit_type['value'])))->toString(),
                 $balance,
-                $isPersonalTypeT == 'credit' ? $request->float('amount') : 0,
-                $isPersonalTypeT == 'debit' ? $request->float('exchanged_amount') : 0,
+                $isPersonalTypeT == 'credit' ? $request->float('exchanged_amount') : 0,
+                $isPersonalTypeT == 'debit' ? $request->float('amount') : 0,
                 $request->remarks,
                 $request->credit_currency['currency_id'] == $request->debit_currency['currency_id'],
-                ($request->bill_no ? $purchase->bill_no : null),
-                ($request->debit_type['value'] == 'Extra' || $request->credit_type['value'] == '-Extra') ? null :
+                ($request->bill_no ? $bill->bill_no : null),
+                ($request->debit_type['value'] == 'Extra' || $request->credit_type['value'] == 'Extra') ? null :
                 (object) [
                     'key' => $isPersonalTypeT == 'credit' ? Str::of($request->debit_type['key'])->singular()->lower()->append('_id')->toString() : Str::of($request->credit_type['key'])->singular()->lower()->append('_id')->toString(),
                     'value' => $isPersonalTypeT == 'credit' ? $request->debit_account['id'] : $request->credit_account['id']
@@ -236,11 +256,35 @@ class FinancialActions
                 );
             }
         }
-        OnUserAction::dispatch(
-            auth()->id(),
-            'JOURNAL-ENTRY-CREATED',
-            "From " . $request->debit_type['value'] . " (" . $request->debit_account["name"] . ") to " . $request->credit_type['value'] . " (" . $request->credit_account["name"] . ") "
-        );
+
+
+        if ($request->credit_type['value'] == 'Expenses' || $request->debit_type['value'] == 'Incomes') {
+            UniversalTransactionEvent::dispatch((object) [
+                'total_amount' => $request->amount,
+                'discount_amount' => 0,
+                'discount' => 0,
+                'discount_type' => (bool) false,
+                'refund' => 0,
+                'profit' => 0,
+                'expense' => 0,
+                'type' => $request->debit_type['value'] == 'Incomes' ? 'income' : 'expense',
+                'department' => $request->debit_type['value'] == 'Incomes' ? 'INCOMES' : 'EXPENSES',
+                'currency' => $request->debit_type['value'] == 'Incomes' ? $request->credit_currency['currency_id'] : $request->debit_currency['currency_id']
+            ]);
+        } else if ($isPersonalTypeT == 'debit' && $request[Str::of($isPersonalTypeT)->append('_type')->toString()]['value'] == 'Employees') {
+            UniversalTransactionEvent::dispatch((object) [
+                'total_amount' => $request->amount,
+                'discount_amount' => 0,
+                'discount' => 0,
+                'discount_type' => (bool) false,
+                'refund' => 0,
+                'profit' => 0,
+                'expense' => 0,
+                'type' => 'expense',
+                'department' => 'EMPLOYEE-SALARY',
+                'currency' => $request->credit_currency['currency_id']
+            ]);
+        }
 
         if ($request->is_print) {
             $system_info = SystemInfo::find(1);
@@ -267,5 +311,83 @@ class FinancialActions
         };
 
         return (bool) $is_credit_equal === $is_debit_equal;
+    }
+
+
+    public static function StoreFinanceSummary(object $payload): mixed
+    {
+
+        return self::__CommitTransactionSummary(static::__CurrencyExchange($payload));
+    }
+
+    private static function __CommitTransactionSummary(object $details)
+    {
+        $isExist = FinanceStatistic::where('department', $details->department)->whereDate('date', date('Y-m-d', strtotime('today')))->first();
+        if ($isExist) {
+            $summary = FinanceStatistic::find($isExist->id);
+            $summary->total_amount = (float) $summary->total_amount + $details->total_amount;
+            $summary->total_discount = (float) $summary->total_discount + $details->discount;
+            $summary->total_refund = (float) $summary->total_refund + $details->refund;
+            $summary->total_profit = (float) $summary->total_profit + ($details->profit ?? 0);
+            $summary->total_expense = (float) $summary->total_expense + ($details->expense ?? 0);
+            $summary->save();
+            return true;
+        }
+
+        $summary = new FinanceStatistic();
+        $summary->department = $details->department;
+        $summary->total_amount = (float) $details->total_amount;
+        $summary->total_discount = (float) $details->discount;
+        $summary->total_refund = (float) $details->refund;
+        $summary->total_profit = $details->profit ?? 0;
+        $summary->total_expense = $details->expense ?? 0;
+        $summary->type = $details->type;
+        $summary->currency_id = Currency::getDefault()->first()->id;
+        $summary->date = date('Y-m-d', strtotime('today'));
+        $summary->save();
+        return true;
+    }
+    private static function __CurrencyExchange(object $details): object
+    {
+        $defaultCurrency = Currency::getDefault()->first();
+        if ($defaultCurrency->id == $details->currency) {
+            return (object) [
+                'total_amount' => (float) $details->total_amount ?? 0,
+                'discount' => ((int) $details->discount) && $details->discount_type ? $details->discount_amount * $details->discount / 100 : (int) $details->discount ?? 0,
+                'refund' => (float) $details->refund ?? 0,
+                'profit' => $details->profit ?? 0,
+                'department' => $details->department,
+                'type' => $details->type,
+                'expense' => $details->expense ?? 0,
+            ];
+        }
+
+        $rates = SettingReports::get_currency_rates();
+
+        foreach ($rates as $rate) {
+            if ($rate->currency_id == $details->currency) {
+                $exchanged = (($rate->rate / $rate->amount) / (1 / 1)) * (float) $details->total_amount;
+                return (object) [
+                    'total_amount' => (float) $details->total_amount ? $exchanged : 0,
+                    'discount' => ((int) $details->discount) && $details->discount_type ? $details->discount_amount * $details->discount / 100 : (int) $details->discount ?? 0,
+                    'refund' => ((($rate->rate / $rate->amount) / (1 / 1)) * ($details->refund ?? 0)),
+                    'profit' => ((($rate->rate / $rate->amount) / (1 / 1)) * ($details->profit ?? 0)),
+                    'department' => $details->department,
+                    'type' => $details->type,
+                    'expense' => (($rate->rate / $rate->amount) / (1 / 1)) * (float) $details->expense
+                ];
+            }
+        }
+    }
+
+    public static function edit_ledger_fields(Request $request): JsonResponse
+    {
+
+        static::$models[$request->model]::where('id', $request->id)
+            ->update([
+                $request->field => $request->value
+            ]);
+
+        return response()->json([200], 200);
     }
 }

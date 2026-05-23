@@ -41,7 +41,7 @@
                         variant="filled"
                         label="جنس انتخاب"
                         return-object=""
-                        :items="Items?.filter(i => !i.is_raw)"
+                        :items="Items?.filter(i => !i.is_raw && !i.is_semi_raw && !i.is_packaging)"
                         item-title="name"
                         :rules="[requiredValidator]"
                         item-value="id"
@@ -57,6 +57,7 @@
                         type="number"
                         :rules="[requiredValidator]"
                         label="تولید تعداد"
+                        @update:model-value="CalcPePrice($event)"
                       />
                     </VCol>
                   
@@ -77,17 +78,16 @@
                       <AppTextField
                         v-model="ProcessingModel.pe_price"
                         label="تمام نرخ"
-                        
+                        type="number"
                         :prefix="Currencies?.filter(c => c.is_default )[0]?.label"
                         class="ps-font"
                       />
                     </VCol>
                     <VCol cols="12">
                       <AppTextField
-                        v-model="ProcessingModel.profit"
-                        label="ګټه"        
-                        prefix="%"
-                        :rules="[requiredValidator]"        
+                        v-model="ProcessingModel.batch_no"
+                        label="Batch No"        
+                        prefix="#"
                         class="ps-font"
                       />
                     </VCol>
@@ -142,7 +142,7 @@
                         <VCol cols="12">
                           <VAutocomplete
                             v-model="IngredientModel.item"
-                            :items="Items?.filter(i => i.is_raw)"
+                            :items="Items?.filter(i => i.is_packaging == 1 || i.is_semi_raw == 1 || i.is_product)"
                             item-value="id"
                             item-title="name"
                             return-object=""
@@ -249,7 +249,7 @@
                 </tr>
               </tbody>
             </VTable>
-            <b>جمله: <code> {{ ItemIngredients?.reduce((p,c) => p + (Number(c.item.inventory.filter(s => s.stock_id == ProcessingModel.raw_stock?.id )[0]?.price).toFixed(3) * c.quantity),0).toFixed(2) }} </code> {{ Currencies?.filter(c => c.is_default )[0]?.symbol }}</b>
+            <b>جمله: <code> {{ ItemIngredients?.reduce((p,c) => p + (c.is_on_p_d ? +(c.price * c.quantity) :Number( c.price)),0).toFixed(2) }} </code> {{ Currencies?.filter(c => c.is_default )[0]?.symbol }}</b>
           </VCardText>
         </VCard>
       </VCol>
@@ -359,7 +359,6 @@
 <script setup>
 import { requiredValidator } from '@/@core/utils/validators'
 import axiosIns from '@/plugins/axios'
-import { reactive, ref } from 'vue'
 
 const Stocks = ref(undefined)
 const ItemIngredients = ref([])
@@ -406,19 +405,21 @@ const IngredientModel = reactive({
 
 const ProcessingModel = reactive({
   item: null,
-  profit: null,
+  profit: 0,
   pick_stock: null,
   product_quantity: null,
   pe_price: null,
+  batch_no: null,
   StoreLoading: false,
   ClearForm: function()
   {   
     this.item = null
-    this.profit = null
+    this.profit = 0
     this.product_quantity = null
     this.pe_price = null
     this.StoreLoading = false
     ItemIngredients.value = []
+    this.batch_no = null
     ItemExpenses.value = []
   },
 })
@@ -434,12 +435,12 @@ const onSubmit = () => {
         expenses: ItemExpenses.value,
         ingredients: ItemIngredients.value,
         total_expense: ItemExpenses.value?.reduce((p, c) => p + Number(exchange_currency(c.currency_id, c.amount)), 0),
-        total_package_cost: ItemIngredients.value?.reduce((p, c) => p + (Number(c.item.inventory.filter(s => s.stock_id == ProcessingModel.raw_stock?.id )[0]?.price).toFixed(3) * c.quantity), 0), 
+        total_package_cost: ItemIngredients.value?.reduce((p, c) => p +  (c.is_on_p_d ? +(c.price * c.quantity) :Number( c.price)), 0), 
       }
 
       ProcessingModel.StoreLoading = true
 
-      //ProcessingModel.pe_price = Config.total_expense + Config.total_package_cost //(((ItemIngredients.value?.reduce((p, c) => p + (Number(c.item.inventory.filter(s => s.stock_id == ProcessingModel.raw_stock?.id )[0]?.price).toFixed(3) * c.quantity), 0) || 0) + (ItemExpenses.value?.reduce((p, c) => p + exchange_currency(c.currency_id, c.amount), 0) || 0)) / ProcessingModel.product_quantity).toFixed(2)
+      //ProcessingModel.pe_price = Config.total_expense + Config.total_package_cost //(((ItemIngredients.value?.reduce((p, c) => p + (Number(c.item.inventory.filter(s => s.stock_id == ProcessingModel[( c.is_semi_raw ? 'is_semi_raw' : 'is_packaging' )+'_stock'] )[0]?.price).toFixed(3) * c.quantity), 0) || 0) + (ItemExpenses.value?.reduce((p, c) => p + exchange_currency(c.currency_id, c.amount), 0) || 0)) / ProcessingModel.product_quantity).toFixed(2)
       axiosIns.post('/general/actions', Object.assign({}, Config, ProcessingModel))
         .then(res=>{
           ProcessingModel.StoreLoading = false
@@ -458,14 +459,16 @@ const onSubmit = () => {
 const OnItemSelectFn = item => 
 {
   ItemIngredients.value = [ ...item.ingredients]
+
   ItemIngredients.value.forEach(function(item, index){
     item.menu = false
     item.is_on_p_d =  true
     item.Qmenu = false
-    item.price =  Number(item.item.inventory.filter(s => s.stock_id == ProcessingModel.raw_stock?.id )[0]?.price).toFixed(2)
+    item.price =  Number(item.item.inventory.filter(s => s.stock_id == ProcessingModel[( item.is_semi_raw ? 'is_semi_raw' : 'is_packaging' )+'_stock'] )[0]?.price).toFixed(2)
   })
+
   ItemExpenses.value = [ ...item.expenses]
-  CalcPePrice()
+  CalcPePrice(+ProcessingModel.product_quantity)
 }
 
 const AddExpenseFn = () => {
@@ -478,30 +481,36 @@ const AddExpenseFn = () => {
   })
 
   ExpenseModel.ClearModel()
-  CalcPePrice()
+  CalcPePrice(+ProcessingModel.product_quantity)
 }
 
 const AddItemToIngredientsFn = () => {
   ItemIngredients.value.push({
     item: IngredientModel.item,
+    type: IngredientModel.item.is_semi_raw? 'semi-raw' : 'packaging',
     unit: IngredientModel.unit,
     is_on_p_d: true,
     Qmenu: false,
     quantity: IngredientModel.quantity,
     menu: false,
-    price: Number(IngredientModel.item.inventory.filter(s => s.stock_id == ProcessingModel.raw_stock?.id )[0]?.price).toFixed(2),
+    price: Number(IngredientModel.item.inventory.filter(s => s.stock_id == ProcessingModel[( IngredientModel.item.is_semi_raw ? 'is_semi_raw' : 'is_packaging' )+'_stock'] )[0]?.price).toFixed(2),
   })
 
 
   
   IngredientModel.ClearModel()
-  CalcPePrice()
+  CalcPePrice(+ProcessingModel.product_quantity)
 }
 
-const CalcPePrice = () => {
-  ProcessingModel.pe_price = Number(ItemIngredients.value?.reduce((p, c) => p + (Number(c.item.inventory.filter(s => s.stock_id == ProcessingModel.raw_stock?.id )[0]?.price) * c.quantity), 0))
-  ProcessingModel.pe_price += Number(ItemExpenses.value?.reduce((p, c) => p + Number(exchange_currency(c.currency_id, c.amount)), 0))
-  ProcessingModel.pe_price = Number(ProcessingModel.pe_price).toFixed(2)
+const CalcPePrice = product_quantity => {
+  
+  ProcessingModel.pe_price = Number(ItemIngredients.value?.reduce((p, c) => p +   (c.is_on_p_d ? +(c.price * c.quantity) :Number( c.price)), 0)) * product_quantity
+
+
+  ProcessingModel.pe_price += Number(ItemExpenses.value?.reduce((p, c) => p + Number(exchange_currency(c.currency_id, c.amount)), 0)) * product_quantity
+
+  ProcessingModel.pe_price = Number( (+ProcessingModel.pe_price) /  product_quantity).toFixed(2)
+
 
   //  (ItemExpenses.value?.reduce((p, c) => p + (exchange_currency(c, c.amount), 0) || 0)))).toFixed(2)
 
@@ -518,7 +527,8 @@ onBeforeMount(() => {
     }`)
       .then(Response=>{
         Stocks.value = Response.data.data
-        ProcessingModel.raw_stock = Response.data.data.filter( s => s.is_default == 1 && s.type == 'raw-item')[0]
+        ProcessingModel.is_packaging_stock = Response.data.data.filter( s => s.is_default == 1 && s.type == 'packaging-item')[0]?.id
+        ProcessingModel.is_semi_raw_stock = Response.data.data.filter( s => s.is_default == 1 && s.type == 'semi-raw-item')[0]?.id
         ProcessingModel.pick_stock = Response.data.data.filter( s => s.is_default == 1  && s.type == 'processed-item')[0]
       })
   }

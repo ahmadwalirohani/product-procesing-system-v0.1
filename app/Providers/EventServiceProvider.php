@@ -3,7 +3,9 @@
 namespace App\Providers;
 
 use App\Events\OnUserAction;
+use App\Events\UniversalTransactionEvent;
 use App\Listeners\OnUserActionListener;
+use App\Listeners\UniversalTransactionListener;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Auth\Listeners\SendEmailVerificationNotification;
 use Illuminate\Foundation\Support\Providers\EventServiceProvider as ServiceProvider;
@@ -21,6 +23,9 @@ class EventServiceProvider extends ServiceProvider
         ],
         OnUserAction::class => [
             OnUserActionListener::class
+        ],
+        UniversalTransactionEvent::class => [
+            UniversalTransactionListener::class
         ]
     ];
 

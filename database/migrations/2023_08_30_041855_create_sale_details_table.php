@@ -20,6 +20,10 @@ return new class extends Migration {
             $table->double('price')->default(0);
             $table->double('final_price')->default(0);
             $table->double('profit')->default(0);
+            $table->string('batch_no')->nullable();
+            $table->string('remarks')->nullable();
+            $table->decimal('return_quantity', 20, 2)->default(0);
+            $table->double('discount')->default(0);
             $table->timestamps();
         });
     }

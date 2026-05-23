@@ -147,6 +147,16 @@
           <template #item.balance="{ item }">
             {{ item.raw.balance }} {{ item.raw.currency.symbol }}
           </template>
+          <template #item.remarks="{ item }">
+            <IconBtn
+              v-if="(item.raw.remarks || '').match(/\((\d+)\)/)"
+              :loading="item.raw.loading"
+              @click="LoadBillDetailsFn(item.raw)"
+            >
+              <VIcon icon="tabler-list" />
+            </IconBtn>
+            {{ item.raw.remarks }}
+          </template>
           <!-- pagination -->
           <template #bottom>
             <VDivider />
@@ -189,6 +199,66 @@
         <!-- SECTION -->
       </VCard>
     </VCol>
+
+    <VDialog
+      v-model="isDialogVisible"
+      max-width="950"
+      height="600"
+    >
+      <!-- Dialog close btn -->
+      <DialogCloseBtn @click="isDialogVisible = !isDialogVisible" />
+
+      <!-- Dialog Content -->
+      <VCard
+        title=""
+        height="600"
+      >
+        <VCardText>
+          <li class="mt-3">
+            <b>تاریخ</b>:- <span>{{ new Date(BillDetails?.created_at).toDateString() }}</span>
+          </li>
+          <li class="mt-3">
+            <b>بیل نمبر</b>:- <span>{{ BillDetails?.bill_no }}</span>
+          </li>
+          <li class="mt-3">
+            <b>اسعار</b>:- <span>{{ BillDetails?.currency?.name }}</span>
+          </li>
+          <li class="mt-3">
+            <b>جمله مبلغ</b>:- <span>{{ Number(BillDetails?.total_amount).toFixed(2) }}</span>
+          </li>
+          <li class="mt-3">
+            <b>تفصیل</b>:- <span>{{ BillDetails?.remarks }}</span>
+          </li>
+          <VTable>
+            <thead>
+              <tr>
+                <th>No.</th>
+                <th>جنس</th>
+                <th>جنس ډول</th>
+                <th>تعداد</th>
+                <th>قیمت</th>
+                <th>جمله</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="(item,index) in BillDetails?.details"
+                :key="index"
+              >
+                <td>{{ index+1 }}</td>
+                <td>{{ item.item.name }}</td>
+                <td>{{ item.item.type }}</td>
+                <td>{{ item.quantity }} {{ item.item.unit }}</td>
+                <td>{{ item.price }} {{ BillDetails.currency.symbol }}</td>
+                <td>{{ item.price * item.quantity }} {{ BillDetails.currency.symbol }}</td>
+              </tr>
+            </tbody>
+          </VTable>
+        </VCardText>
+
+        <VCardText class="d-flex justify-end flex-wrap gap-3" />
+      </VCard>
+    </VDialog>
   </div>
 </template>
 
@@ -196,7 +266,6 @@
 import { paginationMeta } from '@/@fake-db/utils'
 import print from '@/plugins/print'
 import { default as axios, default as axiosIns } from '@axios'
-import { onBeforeMount, reactive } from 'vue'
 import { VDataTableServer } from 'vuetify/labs/VDataTable'
 
 const totalPage = ref(1)
@@ -209,6 +278,7 @@ const Currencies = ref(undefined)
 const isDialogVisible = ref(false)
 const BillDetails = ref([])
 
+
 const options = ref({
   page: 1,
   itemsPerPage: 50,
@@ -216,6 +286,23 @@ const options = ref({
   groupBy: [],
   search: undefined,
 })
+
+const LoadBillDetailsFn = item => {
+  console.log((item.remarks || '').match(/\((\d+)\)/)[0])
+  item.loading = true
+  axiosIns.get(`/general/resources/${
+    btoa(JSON.stringify({
+      _class: 'StockReports',
+      _method_name: 'get_internal_sale_by_id',
+      id: (item.remarks || '').match(/\((\d+)\)/)[0].replace('(', '').replace(')', ''),
+    }))
+  }`)
+    .then(Response=>{
+      item.loading = false
+      isDialogVisible.value = true
+      BillDetails.value = Response.data.data
+    })
+}
 
 const resolveTransactionType = {
   'START-AMOUNT': 'د شروع بیلانس',

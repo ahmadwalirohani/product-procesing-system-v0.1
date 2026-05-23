@@ -13,7 +13,7 @@ return new class extends Migration {
         Schema::create('item_unit_measurements', function (Blueprint $table) {
             $table->id();
             $table->foreignId('unit_id')->constrained('units')->cascadeOnDelete();
-            $table->foreignId('item_id')->constrained('units')->cascadeOnDelete();
+            $table->foreignId('item_id')->constrained('items')->cascadeOnDelete();
             $table->decimal('quantity')->default(0);
             $table->decimal('equivalent')->default(0);
             $table->boolean('status')->default(1);
